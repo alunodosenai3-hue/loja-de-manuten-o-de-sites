@@ -1,0 +1,8 @@
+{
+  "name": "Ateliê Solar Pelourinho — Loja de Artesanato",
+  "description": "Loja virtual de artesanato do Pelourinho (Salvador, BA) com vitrine por categorias, blog, página do artista e painel administrativo completo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

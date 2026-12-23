@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" role="img" aria-label="Dicas de manutenção e panfletagem digital">
+  <defs>
+    <linearGradient id="bl2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="750" fill="url(#bl2)"/>
+  <circle cx="180" cy="140" r="210" fill="#FFFCF7" opacity="0.16"/>
+  <rect x="110" y="120" width="980" height="510" rx="30" fill="#FFFCF7"/>
+  <rect x="160" y="178" width="260" height="260" rx="22" fill="#E0F2FE"/>
+  <circle cx="290" cy="308" r="76" fill="#0284C7"/>
+  <path d="M254 308 L280 334 L330 278" fill="none" stroke="#FFFCF7" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="460" y="178" width="260" height="260" rx="22" fill="#FEF3C7"/>
+  <circle cx="590" cy="308" r="76" fill="#F59E0B"/>
+  <path d="M562 292 L620 264 L620 352 L562 324 Z" fill="#1F1C18"/>
+  <rect x="760" y="178" width="270" height="260" rx="22" fill="#FFEDD5"/>
+  <circle cx="895" cy="308" r="76" fill="#EA580C"/>
+  <rect x="858" y="274" width="74" height="68" rx="12" fill="#FFFCF7"/>
+  <text x="160" y="544" font-family="system-ui, -apple-system, sans-serif" font-size="26" font-weight="800" fill="#EA580C" letter-spacing="2">DICAS &amp; ESTRATÉGIA</text>
+  <text x="160" y="586" font-family="system-ui, -apple-system, sans-serif" font-size="38" font-weight="800" fill="#1F1C18">Manutenção e panfletagem digital</text>
+</svg>

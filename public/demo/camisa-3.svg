@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" role="img" aria-label="Otimização de Velocidade">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#DBEAFE"/>
+      <stop offset="100%" stop-color="#FEF3C7"/>
+    </linearGradient>
+    <filter id="s" x="-12%" y="-12%" width="124%" height="130%">
+      <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#1F1C18" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+  <rect width="800" height="800" fill="url(#g)"/>
+  <circle cx="670" cy="130" r="140" fill="#0284C7" opacity="0.16"/>
+  <circle cx="110" cy="690" r="160" fill="#FFFFFF" opacity="0.28"/>
+  <g transform="translate(170, 140)" filter="url(#s)">
+    <rect width="460" height="360" rx="28" fill="#FFFCF7"/>
+    <path d="M88 260 A142 142 0 0 1 372 260" fill="none" stroke="#E8DFD1" stroke-width="34" stroke-linecap="round"/>
+    <path d="M88 260 A142 142 0 0 1 230 118" fill="none" stroke="#F59E0B" stroke-width="34" stroke-linecap="round"/>
+    <path d="M230 118 A142 142 0 0 1 344 176" fill="none" stroke="#0284C7" stroke-width="34" stroke-linecap="round"/>
+    <line x1="230" y1="260" x2="322" y2="178" stroke="#EA580C" stroke-width="16" stroke-linecap="round"/>
+    <circle cx="230" cy="260" r="24" fill="#1F1C18"/>
+    <circle cx="230" cy="260" r="10" fill="#FDE68A"/>
+  </g>
+  <rect x="64" y="618" width="672" height="120" rx="20" fill="#FFFCF7" opacity="0.96"/>
+  <text x="98" y="660" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="700" fill="#0284C7" letter-spacing="1.4">MANUTENÇÃO DE SITES</text>
+  <text x="98" y="704" font-family="system-ui, -apple-system, sans-serif" font-size="34" font-weight="800" fill="#1F1C18">Otimização de Velocidade</text>
+  <text x="98" y="726" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="500" fill="#5A5248">Modelo demonstrativo de desempenho e carregamento</text>
+</svg>

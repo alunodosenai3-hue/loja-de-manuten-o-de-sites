@@ -1,0 +1,356 @@
+PROMPT MESTRE — LOJA VIRTUAL DE ARTESANATO DO PELOURINHO Projeto para
+desenvolvimento no Google AI Studio
+
+INSTRUÇÃO PRINCIPAL Desenvolva uma loja virtual completa, moderna,
+elegante, responsiva e funcional para um artista local do Pelourinho, em
+Salvador, Bahia, especializado em artesanato. A interface deve ser
+construída com HTML5, CSS3 e JavaScript. Não entregue apenas um layout
+ilustrativo: implemente as interações, navegação, formulários,
+gerenciamento de conteúdo e persistência de dados necessários para o
+funcionamento real.
+
+Antes de começar, analise todos os requisitos. Não omita
+funcionalidades. Se alguma informação comercial ainda não tiver sido
+fornecida (nome do artista, nome da loja, endereço, telefone, e-mail,
+WhatsApp, preços, textos, links ou imagens), crie campos claramente
+identificados como editáveis e use conteúdo demonstrativo facilmente
+substituível. Não invente dados reais do artista ou da loja.
+
+1.  IDENTIDADE VISUAL E DIREÇÃO DE ARTE A identidade visual deve
+    transmitir verão em Salvador, alegria, criatividade, cultura baiana,
+    artesanato e a atmosfera do Pelourinho. Paleta desejada:
+
+-   Amarelo solar, levemente puxado para o laranja, como cor de
+    destaque.
+-   Azul-céu bonito e luminoso.
+-   Tons complementares neutros e claros para fundos e áreas de leitura.
+-   Laranja quente como cor auxiliar, sem exagero. Use contraste
+    adequado, tipografia legível, espaços em branco, hierarquia visual
+    clara e aparência profissional. Evite excesso de cores, efeitos ou
+    elementos decorativos que prejudiquem a leitura. O design deve ter
+    alinhamentos consistentes, margens e espaçamentos padronizados,
+    grades bem organizadas, imagens proporcionais e acabamento visual
+    cuidadoso. A identidade deve ser acolhedora e contemporânea, sem
+    estereótipos visuais.
+
+2.  ESTRUTURA GERAL DA LOJA Criar um site com:
+
+-   Cabeçalho editável.
+-   Área de logotipo editável, com campo para enviar/substituir a imagem
+    do logotipo.
+-   Menu de navegação.
+-   Banner principal.
+-   Vitrine de produtos organizada por categorias.
+-   Quatro banners promocionais secundários em formato 4:3, lado a lado
+    em telas grandes e reorganizados de forma responsiva em telas
+    menores.
+-   Seção de blog.
+-   Seção “Sobre o Artista”.
+-   Área de contato.
+-   Rodapé editável.
+
+3.  MENU PRINCIPAL O menu deve conter:
+
+-   Home
+-   Categorias
+-   Blog
+-   Sobre o Artista
+-   Contatos
+-   Administração
+
+O item “Categorias” deve permitir acesso às categorias: - Canecas -
+Camisas - Pratos Decorados
+
+O menu deve funcionar em computadores e celulares. Em telas menores,
+utilizar menu compacto/hambúrguer com navegação acessível e funcional. O
+botão “Administração” deve levar à tela de login do painel
+administrativo.
+
+4.  LOGOTIPO E CABEÇALHO Criar um espaço próprio para o logotipo.
+    Permitir que o administrador envie uma imagem, substitua ou remova o
+    logotipo. Todo o cabeçalho deve ser editável no painel: logotipo,
+    textos, links, itens do menu, cores configuráveis dentro da
+    identidade visual e demais informações exibidas. A edição deve ser
+    simples e intuitiva.
+
+5.  BANNER PRINCIPAL / SLIDER Criar uma área de banner principal no topo
+    da página, abaixo do cabeçalho. O banner inicial deverá aceitar uma
+    imagem que o proprietário enviará com o nome “banner 1”.
+    Disponibilizar no painel um campo de upload e uma identificação
+    clara para esse banner. O administrador poderá:
+
+-   Usar apenas um banner estático; ou
+-   Adicionar até três banners em um slider/carrossel. Quando houver
+    mais de um banner, eles devem passar automaticamente da direita para
+    a esquerda, com transição suave. Incluir controles de navegação e
+    indicadores discretos. Permitir pausar ou controlar a rotação,
+    quando apropriado. Cada banner deve permitir editar imagem, texto
+    alternativo, título opcional, descrição opcional, link de destino,
+    ordem e status ativo/inativo. Não exibir textos sobre a imagem se
+    não forem configurados. O banner deve adaptar-se a desktop e celular
+    sem distorcer a imagem.
+
+6.  VITRINE DE PRODUTOS NA HOME Criar três seções de produtos, uma para
+    cada categoria:
+
+-   Canecas
+-   Camisas
+-   Pratos Decorados
+
+Na página inicial, exibir inicialmente três produtos por categoria. Cada
+cartão de produto deve ter: - Espaço para imagem do produto. - Nome do
+produto. - Descrição breve. - Preço, se informado. - Botão de ação
+configurável.
+
+O botão de cada produto deve aceitar um link configurável pelo
+administrador. O destino pode ser: - Um checkout externo; ou - Uma
+conversa no WhatsApp com o artista. O texto do botão também deve ser
+editável, por exemplo “Comprar”, “Falar com o artista” ou outro texto
+escolhido pelo administrador. Se for WhatsApp, permitir configurar uma
+mensagem inicial que inclua automaticamente o nome do produto, quando
+possível.
+
+Depois dos três primeiros produtos de cada categoria, exibir um botão
+“Ver mais produtos” (ou texto editável equivalente), que leve à
+página/listagem completa daquela categoria. Abaixo, na página inicial,
+continuar com a próxima categoria e repetir o mesmo padrão. A listagem
+completa deve aceitar quantidade variável de produtos, sem limite fixo
+de três.
+
+7.  PÁGINAS E LISTAGENS DE CATEGORIA Criar uma página própria para cada
+    categoria: Canecas, Camisas e Pratos Decorados. Cada página deve
+    mostrar os produtos cadastrados naquela categoria, com imagem, nome,
+    descrição, preço opcional e botão de ação. Permitir adicionar
+    quantos produtos forem necessários. Preparar estrutura para futuras
+    categorias, que poderão ser criadas e gerenciadas pelo painel
+    administrativo. Se houver muitos produtos, organizar em grade
+    responsiva e incluir paginação ou botão “Carregar mais”, conforme
+    apropriado.
+
+8.  PÁGINA INDIVIDUAL DO PRODUTO Criar uma página ou visualização
+    individual para cada produto, acessível ao clicar na imagem ou no
+    nome. Mostrar imagem em tamanho maior, nome, descrição completa,
+    preço se informado e botão de compra/WhatsApp. O link e o texto do
+    botão devem ser configuráveis. Não inventar preço, disponibilidade,
+    material ou características não cadastradas.
+
+9.  QUATRO BANNERS SECUNDÁRIOS Após as vitrines de produtos, criar uma
+    seção com quatro banners promocionais em proporção 4:3. Cada banner
+    deve ter campo de imagem, texto alternativo, link de destino
+    opcional, ordem e opção de ativar/desativar. Em telas grandes,
+    apresentar os quatro banners lado a lado, respeitando o espaço
+    disponível. Em tablets e celulares, reorganizar em duas colunas ou
+    uma coluna, sem cortes inadequados e sem rolagem horizontal
+    indesejada. Todos os banners devem ser editáveis no painel
+    administrativo.
+
+10. BLOG Criar uma seção de Blog no menu e na loja. Permitir listar
+    artigos com imagem de capa, título, resumo e data, quando informada.
+    Cada artigo deve abrir uma página de leitura com conteúdo completo.
+    No painel, permitir criar, editar, publicar, despublicar e excluir
+    artigos. Os campos devem incluir título, imagem, resumo, conteúdo,
+    texto alternativo da imagem e status de publicação. Não inventar
+    histórias ou declarações atribuídas ao artista.
+
+11. SOBRE O ARTISTA Criar uma página “Sobre o Artista” para apresentar o
+    artesão local do Pelourinho. Disponibilizar campos editáveis para
+    foto do artista ou do ateliê, título, biografia, história, processo
+    criativo e demais textos. Usar apenas informações fornecidas pelo
+    proprietário. Se ainda não houver conteúdo, mostrar textos de
+    orientação no painel e não publicar informações fictícias como
+    fatos.
+
+12. CONTATOS Criar uma seção/página de contato com campos para:
+
+-   Endereço da loja/ateliê.
+-   Telefone.
+-   E-mail.
+-   WhatsApp.
+-   Links de redes sociais, se fornecidos. Permitir editar todos esses
+    dados no painel. Os links devem funcionar corretamente. Incluir
+    botão de WhatsApp com link configurável. Não inventar endereço,
+    telefone, e-mail ou perfis sociais.
+
+13. RODAPÉ Criar rodapé profissional, organizado e responsivo, contendo:
+
+-   Espaço para logotipo.
+-   Endereço.
+-   Telefone.
+-   E-mail.
+-   WhatsApp.
+-   Links de navegação.
+-   Links de redes sociais, se cadastrados.
+-   Texto de direitos autorais editável. Todo o rodapé deve ser editável
+    no painel, inclusive imagens, textos, links, ordem e visibilidade
+    dos elementos.
+
+14. PAINEL DE ADMINISTRAÇÃO Criar um painel administrativo simples,
+    intuitivo e em português brasileiro, acessível pelo item
+    “Administração” do menu. O painel deve ter autenticação real por
+    login e senha. Não basta esconder a página ou o botão. Não deixar
+    senhas ou credenciais administrativas expostas no código do
+    navegador. Se a solução exigir backend, banco de dados ou serviço de
+    autenticação, explicar e implementar a integração adequada, usando
+    variáveis de ambiente para segredos. Após autenticação, mostrar um
+    painel organizado por áreas:
+
+-   Visão geral.
+-   Cabeçalho e logotipo.
+-   Banners principais.
+-   Produtos.
+-   Categorias.
+-   Banners secundários.
+-   Blog.
+-   Sobre o Artista.
+-   Contatos.
+-   Rodapé.
+-   Configurações gerais.
+
+15. EDIÇÃO DE CONTEÚDO Tudo o que foi solicitado para a loja deve ser
+    editável no painel, incluindo:
+
+-   Imagens e logotipo.
+-   Nome e descrição dos produtos.
+-   Preços, quando utilizados.
+-   Textos e títulos.
+-   Nomes e links dos botões.
+-   Links de checkout.
+-   Links e mensagens do WhatsApp.
+-   Categorias.
+-   Banners e ordem de exibição.
+-   Conteúdo do blog.
+-   Informações do artista.
+-   Cabeçalho e menu.
+-   Contatos e rodapé.
+
+Para cada item editável, oferecer ações claras: - Botão/ícone de lápis
+para editar. - Botão para excluir, com confirmação antes da exclusão. -
+Botão para adicionar novo item. - Opção de ativar/desativar quando fizer
+sentido. - Pré-visualização antes de publicar, quando possível.
+
+Ao clicar no lápis, abrir formulário simples com os campos
+correspondentes. Para imagens, permitir selecionar e enviar um arquivo,
+mostrar prévia e permitir substituir ou remover. Validar formatos e
+tamanho dos arquivos e exibir mensagens claras em caso de erro.
+
+16. CADASTRO E GERENCIAMENTO DE PRODUTOS Permitir adicionar, editar,
+    excluir, ativar e desativar produtos. Cada produto deve ter:
+
+-   Nome.
+-   Categoria.
+-   Imagem.
+-   Texto alternativo da imagem.
+-   Descrição curta.
+-   Descrição completa.
+-   Preço opcional.
+-   Texto do botão.
+-   Tipo de destino do botão (checkout ou WhatsApp).
+-   URL de destino.
+-   Status ativo/inativo.
+-   Ordem de exibição.
+
+Permitir cadastro ilimitado de produtos, limitado apenas pela capacidade
+da infraestrutura. A exclusão deve solicitar confirmação. Não apagar
+produtos automaticamente.
+
+17. PERSISTÊNCIA E ARMAZENAMENTO As alterações feitas no painel devem
+    permanecer salvas após atualizar a página, fechar e abrir o
+    navegador e acessar a loja em outro dispositivo autorizado. Não
+    utilizar apenas dados temporários em memória ou LocalStorage como
+    solução definitiva para uma loja publicada e administrada em vários
+    dispositivos. Implementar uma camada persistente adequada, com banco
+    de dados e armazenamento de imagens, ou indicar claramente a
+    integração necessária. Se o ambiente do Google AI Studio gerar
+    apenas o frontend, explicar quais serviços externos precisam ser
+    configurados e entregar o código preparado para essa integração.
+    Separar dados de demonstração dos dados reais. Não afirmar que uma
+    alteração foi salva se não tiver sido persistida com sucesso. Exibir
+    confirmação de sucesso ou mensagem de erro.
+
+18. TECNOLOGIA E ORGANIZAÇÃO DO CÓDIGO Utilizar:
+
+-   HTML5 semântico.
+-   CSS3 organizado e responsivo.
+-   JavaScript para interações, validações, slider, navegação, painel e
+    integração com dados.
+-   Código modular, legível e comentado onde necessário.
+-   Componentes e estilos reutilizáveis.
+-   Boas práticas de acessibilidade, desempenho e segurança.
+
+Não substituir HTML, CSS e JavaScript por uma tecnologia diferente sem
+explicar claramente a necessidade. Caso seja necessário utilizar backend
+ou serviços externos, manter a interface em HTML/CSS/JavaScript e
+explicar a arquitetura.
+
+19. RESPONSIVIDADE, ACESSIBILIDADE E DESEMPENHO A loja deve funcionar em
+    celulares, tablets, notebooks e desktops. Garantir:
+
+-   Menu adaptável.
+-   Imagens responsivas e proporcionais.
+-   Botões fáceis de tocar em telas pequenas.
+-   Textos legíveis.
+-   Contraste adequado.
+-   Navegação por teclado.
+-   Textos alternativos nas imagens.
+-   Carregamento otimizado das imagens.
+-   Estados de carregamento, sucesso, vazio e erro.
+-   Ausência de elementos cortados, sobrepostos ou desalinhados.
+-   Nenhuma rolagem horizontal indevida.
+
+20. SEGURANÇA E CONFIABILIDADE Validar dados recebidos nos formulários.
+    Proteger rotas e operações administrativas no servidor, não apenas
+    na interface. Não expor chaves privadas, senhas ou tokens no
+    JavaScript entregue ao navegador. Sanitizar conteúdo do blog e
+    campos de texto para reduzir riscos de injeção. Solicitar
+    confirmação antes de excluir conteúdos. Implementar tratamento de
+    erros e mensagens compreensíveis.
+
+21. SEO E COMPARTILHAMENTO Preparar títulos e descrições editáveis para
+    páginas e produtos, URLs amigáveis quando possível, metadados de
+    compartilhamento e estrutura semântica. Permitir que cada produto e
+    artigo tenha título, descrição e imagem adequados para
+    compartilhamento. Não inventar dados estruturados ou informações
+    comerciais.
+
+22. REGRAS IMPORTANTES DE IMPLEMENTAÇÃO
+
+-   Não omitir nenhuma seção ou funcionalidade descrita neste documento.
+-   Não criar informações reais fictícias sobre o artista ou a loja.
+-   Usar conteúdos demonstrativos claramente identificados apenas onde
+    forem necessários para visualizar o layout.
+-   Não deixar botões sem ação.
+-   Não usar links genéricos ou “#” como destino final de botões que
+    deveriam funcionar. Se o destino ainda não foi informado, deixar o
+    campo configurável e indicar no painel que falta preencher.
+-   Todos os textos, imagens, botões, links e dados que foram definidos
+    como editáveis devem realmente poder ser alterados pelo painel.
+-   Manter o visual coerente com a paleta de verão de Salvador: amarelo
+    solar puxado para o laranja, azul-céu e tons complementares
+    equilibrados.
+-   Garantir que a home mostre três produtos por categoria e um botão
+    “Ver mais produtos” para cada categoria.
+-   Permitir slider com um, dois ou três banners principais.
+-   Mostrar os quatro banners secundários em proporção 4:3.
+-   Criar o painel em português brasileiro.
+-   Ao finalizar, testar os fluxos principais: navegação, abertura de
+    categorias, visualização de produto, botões de checkout e WhatsApp,
+    slider, edição de conteúdo, upload de imagens, exclusão com
+    confirmação, login e persistência das alterações.
+
+23. ENTREGA ESPERADA Entregar:
+24. A loja virtual funcional e responsiva.
+25. O painel administrativo funcional.
+26. Os arquivos de código organizados.
+27. As instruções para executar e publicar o projeto.
+28. As instruções para configurar autenticação, banco de dados e
+    armazenamento de imagens, caso sejam serviços externos.
+29. Uma lista objetiva de campos que o proprietário ainda precisa
+    preencher (nome da loja, logotipo, banners, fotos, produtos, preços,
+    links, contatos, endereço, biografia e redes sociais).
+30. Uma explicação de como acessar o painel e editar cada parte da loja.
+
+Antes de considerar concluído, faça uma revisão geral para verificar se
+todos os requisitos estão implementados e se nenhum botão, formulário ou
+link essencial ficou sem funcionamento.
+
+FIM DO PROMPT MESTRE
