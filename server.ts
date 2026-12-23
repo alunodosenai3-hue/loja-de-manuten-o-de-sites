@@ -47,7 +47,15 @@ import {
   extractSessionCookie,
   verifyCsrfForMutation,
 } from './api/_lib/auth.ts';
-import { isBlobConfigured } from './api/_lib/env.ts';
+import { isBlobConfigured, isRedisConfigured } from './api/_lib/env.ts';
+import vercelStoreHandler from './api/store.ts';
+import vercelAuthHandler from './api/auth.ts';
+import vercelProductsHandler from './api/products.ts';
+import vercelProductIdHandler from './api/products/[id].ts';
+import vercelOrdersHandler from './api/orders.ts';
+import vercelBlobHandler from './api/blob.ts';
+import vercelAdminHandler from './api/admin.ts';
+import vercelContactHandler from './api/contact.ts';
 import type { Product } from './src/types/store.ts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -131,7 +139,11 @@ async function startServer() {
   });
 
   // Public Store Data
-  app.get('/api/store', (_req, res) => {
+  app.get('/api/store', (req, res) => {
+    if (isRedisConfigured()) {
+      void vercelStoreHandler(req, res);
+      return;
+    }
     try {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.json(toPublicStoreData());
@@ -143,6 +155,10 @@ async function startServer() {
 
   // Unified /api/auth (GET status, POST login/logout) matching Vercel serverless route
   app.get('/api/auth', (req, res) => {
+    if (isRedisConfigured()) {
+      void vercelAuthHandler(req, res);
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store');
     const adminUser = extractLocalAdmin(req);
     res.json({
@@ -155,6 +171,10 @@ async function startServer() {
   });
 
   app.post('/api/auth', (req, res) => {
+    if (isRedisConfigured()) {
+      void vercelAuthHandler(req, res);
+      return;
+    }
     const body = req.body as Record<string, unknown> | undefined;
     if (body?.action === 'logout') {
       if (!verifyCsrfForMutation(req)) {
@@ -263,6 +283,10 @@ async function startServer() {
 
   // Public Contact Form Submission
   app.post('/api/contact', (req, res) => {
+    if (isRedisConfigured()) {
+      void vercelContactHandler(req, res);
+      return;
+    }
     const body = req.body as Record<string, unknown> | undefined;
     const name = cleanText(body?.name, 120);
     const email = cleanText(body?.email, 140);
@@ -302,6 +326,10 @@ async function startServer() {
 
   // Products REST endpoints (mirroring /api/products & /api/products/[id])
   app.get('/api/products', (req, res) => {
+    if (isRedisConfigured()) {
+      void vercelProductsHandler(req, res);
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store');
     const store = getStoreData();
     const includeInactive = req.query.includeInactive === '1' && Boolean(extractLocalAdmin(req));
@@ -315,6 +343,10 @@ async function startServer() {
   });
 
   app.get('/api/products/:id', (req, res) => {
+    if (isRedisConfigured()) {
+      void vercelProductIdHandler(req, res);
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store');
     const idOrSlug = String(req.params.id || '');
     const store = getStoreData();
@@ -326,7 +358,13 @@ async function startServer() {
     res.json({ product: prod });
   });
 
-  app.post('/api/products', requireLocalAdmin, (req, res) => {
+  app.post('/api/products', (req, res, next) => {
+    if (isRedisConfigured()) {
+      void vercelProductsHandler(req, res);
+      return;
+    }
+    requireLocalAdmin(req, res, next);
+  }, (req, res) => {
     const parsed = productInputSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: formatZodError(parsed.error) });
@@ -400,10 +438,18 @@ async function startServer() {
     res.json({ ok: true, product: updated });
   };
 
-  app.put('/api/products/:id', requireLocalAdmin, handleUpdateProduct);
-  app.patch('/api/products/:id', requireLocalAdmin, handleUpdateProduct);
+  const delegateProductIdIfRedis = (req: Request, res: Response, next: NextFunction) => {
+    if (isRedisConfigured()) {
+      void vercelProductIdHandler(req, res);
+      return;
+    }
+    requireLocalAdmin(req, res, next);
+  };
 
-  app.delete('/api/products/:id', requireLocalAdmin, (req, res) => {
+  app.put('/api/products/:id', delegateProductIdIfRedis, handleUpdateProduct);
+  app.patch('/api/products/:id', delegateProductIdIfRedis, handleUpdateProduct);
+
+  app.delete('/api/products/:id', delegateProductIdIfRedis, (req, res) => {
     const idOrSlug = String(req.params.id || '');
     const store = getStoreData();
     const existing = store.products.find((p) => p.id === idOrSlug || p.slug === idOrSlug);
@@ -418,13 +464,23 @@ async function startServer() {
     res.json({ ok: true, id: existing.id });
   });
 
-  // Orders endpoints (atomic stock decrement in SQLite matching Redis Lua behavior)
-  app.get('/api/orders', requireLocalAdmin, (_req, res) => {
+  // Orders endpoints (delegates to Redis Lua handler when configured; falls back to atomic SQLite in local preview)
+  app.get('/api/orders', (req, res, next) => {
+    if (isRedisConfigured()) {
+      void vercelOrdersHandler(req, res);
+      return;
+    }
+    requireLocalAdmin(req, res, next);
+  }, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ orders: listOrdersSqlite(100) });
   });
 
   app.post('/api/orders', (req, res) => {
+    if (isRedisConfigured()) {
+      void vercelOrdersHandler(req, res);
+      return;
+    }
     const parsed = createOrderSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: formatZodError(parsed.error) });
@@ -442,7 +498,13 @@ async function startServer() {
     });
   });
 
-  app.patch('/api/orders', requireLocalAdmin, (req, res) => {
+  app.patch('/api/orders', (req, res, next) => {
+    if (isRedisConfigured()) {
+      void vercelOrdersHandler(req, res);
+      return;
+    }
+    requireLocalAdmin(req, res, next);
+  }, (req, res) => {
     const parsed = updateOrderStatusSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: formatZodError(parsed.error) });
@@ -456,23 +518,27 @@ async function startServer() {
     res.json({ ok: true, order: updated });
   });
 
-  // Blob endpoint stub in local preview (returns 503 when BLOB_READ_WRITE_TOKEN is absent so client falls back gracefully)
+  // Vercel Blob handler (uses real /api/blob when BLOB_READ_WRITE_TOKEN is set; returns 503 for local fallback otherwise)
   app.all('/api/blob', (req, res) => {
-    if (!isBlobConfigured()) {
-      res.status(503).json({
-        error: 'Vercel Blob não configurado. Defina BLOB_READ_WRITE_TOKEN nas variáveis de ambiente.',
-      });
+    if (isBlobConfigured()) {
+      void vercelBlobHandler(req, res);
       return;
     }
-    if (req.method === 'DELETE') {
-      res.json({ ok: true });
-      return;
-    }
-    res.status(503).json({ error: 'Upload direto Vercel Blob disponível no deploy Vercel com BLOB_READ_WRITE_TOKEN.' });
+    res.status(503).json({
+      error: 'Vercel Blob não configurado. Defina BLOB_READ_WRITE_TOKEN nas variáveis de ambiente.',
+    });
   });
 
   // Unified /api/admin endpoint matching Vercel serverless route
-  app.get('/api/admin', requireLocalAdmin, (req, res) => {
+  const delegateAdminIfRedis = (req: Request, res: Response, next: NextFunction) => {
+    if (isRedisConfigured()) {
+      void vercelAdminHandler(req, res);
+      return;
+    }
+    requireLocalAdmin(req, res, next);
+  };
+
+  app.get('/api/admin', delegateAdminIfRedis, (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     if (req.query.resource === 'messages') {
       res.json({ messages: listContactMessages() });
@@ -485,7 +551,7 @@ async function startServer() {
     });
   });
 
-  app.put('/api/admin', requireLocalAdmin, (req, res) => {
+  app.put('/api/admin', delegateAdminIfRedis, (req, res) => {
     try {
       const current = getStoreData();
       const sanitized = sanitizeStoreData(req.body, current);
@@ -499,7 +565,7 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/admin', requireLocalAdmin, (req, res) => {
+  app.patch('/api/admin', delegateAdminIfRedis, (req, res) => {
     if (req.query.resource === 'messages') {
       const id = cleanText(req.query.id, 80);
       const read = Boolean((req.body as Record<string, unknown> | undefined)?.read);
@@ -513,7 +579,7 @@ async function startServer() {
     res.status(400).json({ error: 'Recurso inválido.' });
   });
 
-  app.delete('/api/admin', requireLocalAdmin, (req, res) => {
+  app.delete('/api/admin', delegateAdminIfRedis, (req, res) => {
     if (req.query.resource === 'messages') {
       const id = cleanText(req.query.id, 80);
       if (!deleteContactMessage(id)) {
