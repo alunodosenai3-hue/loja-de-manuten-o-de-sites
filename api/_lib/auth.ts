@@ -20,7 +20,6 @@ export function safeStringEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.length !== bufB.length) {
-    // Perform dummy comparison to reduce timing variance
     crypto.timingSafeEqual(bufA, bufA);
     return false;
   }
@@ -32,7 +31,7 @@ export function verifyEnvAdminCredentials(username: string, password: string): {
   username?: string;
   configured: boolean;
 } {
-  const expectedPassword = getAdminPassword();
+  const expectedPassword = getAdminPassword().trim();
   if (!expectedPassword) {
     return { ok: false, configured: false };
   }
@@ -42,15 +41,15 @@ export function verifyEnvAdminCredentials(username: string, password: string): {
   }
 
   const configuredUser = (process.env.ADMIN_USERNAME || process.env.ADMIN_EMAIL || '').trim();
-  if (configuredUser && username.trim()) {
-    const userMatch = safeStringEqual(username.trim().toLowerCase(), configuredUser.toLowerCase());
-    if (!userMatch) {
+  if (configuredUser) {
+    const submitted = username.trim();
+    if (!submitted || !safeStringEqual(submitted.toLowerCase(), configuredUser.toLowerCase())) {
       return { ok: false, configured: true };
     }
     return { ok: true, username: configuredUser, configured: true };
   }
 
-  return { ok: true, username: configuredUser || getAdminUsername(), configured: true };
+  return { ok: true, username: getAdminUsername(), configured: true };
 }
 
 export async function signAdminSession(username: string): Promise<string> {
@@ -95,14 +94,49 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
   return out;
 }
 
-export function buildSessionCookieHeader(token: string): string {
-  const securePart = isProductionCookieSecure() ? '; Secure; SameSite=None; Partitioned' : '; SameSite=Lax';
-  // On localhost dev, Chromium still supports Secure cookies; on Vercel HTTPS SameSite=None; Partitioned ensures iframe & direct access work.
+export function shouldUseSecureCrossSiteCookie(req?: IncomingMessage): boolean {
+  if (isProductionCookieSecure()) return true;
+  if (!req) return false;
+
+  const proto = req.headers['x-forwarded-proto'];
+  if (typeof proto === 'string' && proto.split(',')[0].trim().toLowerCase() === 'https') {
+    return true;
+  }
+  if (Array.isArray(proto) && proto[0]?.trim().toLowerCase() === 'https') {
+    return true;
+  }
+
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && origin.startsWith('https://')) {
+    return true;
+  }
+
+  const referer = req.headers.referer;
+  if (typeof referer === 'string' && referer.startsWith('https://')) {
+    return true;
+  }
+
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  const hostStr = Array.isArray(host) ? host[0] : host || '';
+  if (hostStr && !hostStr.startsWith('localhost') && !hostStr.startsWith('127.0.0.1')) {
+    return true;
+  }
+
+  return false;
+}
+
+export function buildSessionCookieHeader(token: string, req?: IncomingMessage): string {
+  // Always use HttpOnly; Secure; SameSite=None; Partitioned on HTTPS/proxied iframes (AI Studio & Vercel).
+  const securePart = shouldUseSecureCrossSiteCookie(req)
+    ? '; Secure; SameSite=None; Partitioned'
+    : '; SameSite=Lax';
   return `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly${securePart}; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
 }
 
-export function buildClearSessionCookieHeader(): string {
-  const securePart = isProductionCookieSecure() ? '; Secure; SameSite=None; Partitioned' : '; SameSite=Lax';
+export function buildClearSessionCookieHeader(req?: IncomingMessage): string {
+  const securePart = shouldUseSecureCrossSiteCookie(req)
+    ? '; Secure; SameSite=None; Partitioned'
+    : '; SameSite=Lax';
   return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly${securePart}; Max-Age=0`;
 }
 
@@ -117,7 +151,6 @@ export function verifyCsrfForMutation(req: IncomingMessage): boolean {
     return true;
   }
 
-  // Allow custom header set by same-origin frontend fetch requests
   const xrw = req.headers['x-requested-with'];
   if (typeof xrw === 'string' && xrw.toLowerCase() === 'xmlhttprequest') {
     return true;
@@ -125,8 +158,6 @@ export function verifyCsrfForMutation(req: IncomingMessage): boolean {
 
   const origin = req.headers.origin;
   if (!origin || typeof origin !== 'string') {
-    // Vercel Blob client upload handshake hits our route from browser with Origin;
-    // reject cross-site mutations lacking Origin + X-Requested-With.
     return false;
   }
 

@@ -116,6 +116,7 @@ function toPublicStoreData() {
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', true);
   app.use(express.json({ limit: '8mb' }));
 
   // Local uploaded image preview route (Vercel production uses Vercel Blob directly)
@@ -181,7 +182,7 @@ async function startServer() {
         res.status(403).json({ error: 'Origem da requisição não autorizada.' });
         return;
       }
-      res.setHeader('Set-Cookie', buildClearSessionCookieHeader());
+      res.setHeader('Set-Cookie', buildClearSessionCookieHeader(req));
       res.json({ ok: true });
       return;
     }
@@ -202,7 +203,7 @@ async function startServer() {
     }
 
     const token = signSessionToken(result.username);
-    res.setHeader('Set-Cookie', buildSessionCookieHeader(token));
+    res.setHeader('Set-Cookie', buildSessionCookieHeader(token, req));
     res.json({ ok: true, username: result.username });
   });
 
@@ -246,7 +247,7 @@ async function startServer() {
     }
 
     const token = signSessionToken(username);
-    res.setHeader('Set-Cookie', buildSessionCookieHeader(token));
+    res.setHeader('Set-Cookie', buildSessionCookieHeader(token, req));
     res.status(201).json({ ok: true, username });
   });
 

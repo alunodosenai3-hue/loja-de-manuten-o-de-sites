@@ -45,7 +45,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           sendJson(res, 403, { error: 'Origem da requisição não autorizada.' });
           return;
         }
-        res.setHeader('Set-Cookie', buildClearSessionCookieHeader());
+        res.setHeader('Set-Cookie', buildClearSessionCookieHeader(req));
         sendJson(res, 200, { ok: true });
         return;
       }
@@ -75,7 +75,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       }
 
       const jwt = await signAdminSession(check.username);
-      res.setHeader('Set-Cookie', buildSessionCookieHeader(jwt));
+      res.setHeader('Set-Cookie', buildSessionCookieHeader(jwt, req));
       sendJson(res, 200, { ok: true, username: check.username });
     } catch (err) {
       console.error('[POST /api/auth] Erro:', err instanceof Error ? err.message : err);
