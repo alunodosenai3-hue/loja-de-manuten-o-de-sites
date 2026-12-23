@@ -416,6 +416,106 @@ export async function updateOrderStatus(id: string, status: OrderStatus): Promis
   return updated;
 }
 
+export async function deleteOrderById(id: string): Promise<boolean> {
+  const redis = getRedis();
+  const key = `${REDIS_KEYS.orderPrefix}${id}`;
+  const removed = await redis.del(key);
+  await redis.lrem(REDIS_KEYS.ordersList, 0, id);
+  return removed > 0;
+}
+
+export async function collectAllReferencedBlobUrls(): Promise<Set<string>> {
+  const { collectImageUrls } = await import('./blob.js');
+  const redis = getRedis();
+  const [state, rawProducts] = await Promise.all([
+    redis.get<StoreData>(REDIS_KEYS.storeState),
+    redis.hgetall<Record<string, string | Product>>(REDIS_KEYS.productsHash),
+  ]);
+
+  const urls = new Set<string>();
+  if (state) {
+    for (const u of collectImageUrls(state)) urls.add(u);
+  }
+  if (rawProducts) {
+    for (const val of Object.values(rawProducts)) {
+      const parsed = typeof val === 'string' ? (JSON.parse(val) as Product) : val;
+      for (const u of collectImageUrls(parsed)) urls.add(u);
+    }
+  }
+  return urls;
+}
+
+export async function deleteCategoryWithMode(
+  categoryId: string,
+  mode: 'move' | 'delete',
+  targetCategoryId?: string,
+): Promise<
+  | { ok: true; store: StoreData; movedCount: number; deletedProductsCount: number; removedImageUrls: string[] }
+  | { ok: false; status: number; error: string }
+> {
+  const redis = getRedis();
+  const current = await getStoreState();
+  const categoryExists = current.categories.some((c) => c.id === categoryId);
+  if (!categoryExists) {
+    return { ok: false, status: 404, error: 'Categoria não encontrada.' };
+  }
+
+  const linkedProducts = current.products.filter((p) => p.categoryId === categoryId);
+  const remainingCategories = current.categories.filter((c) => c.id !== categoryId);
+
+  if (linkedProducts.length > 0 && mode === 'move') {
+    if (!targetCategoryId || targetCategoryId === categoryId) {
+      return { ok: false, status: 400, error: 'Escolha uma categoria de destino válida para mover os produtos.' };
+    }
+    const targetExists = remainingCategories.some((c) => c.id === targetCategoryId);
+    if (!targetExists) {
+      return { ok: false, status: 404, error: 'Categoria de destino não encontrada.' };
+    }
+  }
+
+  const removedImageUrls: string[] = [];
+  let nextProducts: Product[];
+
+  if (mode === 'move') {
+    nextProducts = current.products.map((p) =>
+      p.categoryId === categoryId ? { ...p, categoryId: targetCategoryId! } : p,
+    );
+  } else {
+    for (const prod of linkedProducts) {
+      if (prod.imageUrl) removedImageUrls.push(prod.imageUrl);
+      if (prod.mobileImageUrl) removedImageUrls.push(prod.mobileImageUrl);
+    }
+    nextProducts = current.products.filter((p) => p.categoryId !== categoryId);
+  }
+
+  const nextState: StoreData = {
+    ...current,
+    categories: remainingCategories,
+    products: nextProducts,
+  };
+
+  // Persist permanently without TTL and clean all product hashes/indexes
+  const saved = await saveStoreState(nextState);
+
+  if (mode === 'delete' && linkedProducts.length > 0) {
+    const pipeline = redis.pipeline();
+    for (const prod of linkedProducts) {
+      pipeline.hdel(REDIS_KEYS.productsHash, prod.id);
+      pipeline.hdel(REDIS_KEYS.stockHash, prod.id);
+      pipeline.lrem(REDIS_KEYS.productsOrder, 0, prod.id);
+    }
+    await pipeline.exec();
+  }
+
+  return {
+    ok: true,
+    store: saved,
+    movedCount: mode === 'move' ? linkedProducts.length : 0,
+    deletedProductsCount: mode === 'delete' ? linkedProducts.length : 0,
+    removedImageUrls,
+  };
+}
+
 export async function saveContactMessageRedis(msg: Omit<ContactMessage, 'read'>): Promise<ContactMessage> {
   const redis = getRedis();
   const saved: ContactMessage = { ...msg, read: false };

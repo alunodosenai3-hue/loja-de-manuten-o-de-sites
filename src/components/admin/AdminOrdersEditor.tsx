@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertCircle, Clock, Mail, Phone, RefreshCw, ShoppingBag, User } from 'lucide-react';
+import { AlertCircle, Clock, Mail, Phone, RefreshCw, ShoppingBag, Trash2, User } from 'lucide-react';
 import type { Order, OrderStatus } from '../../types/store';
 import { formatPriceCents } from '../../utils/storeHelpers';
 
@@ -9,6 +9,8 @@ interface AdminOrdersEditorProps {
   error: string;
   onRefresh: () => Promise<void>;
   onUpdateStatus: (orderId: string, status: OrderStatus) => Promise<boolean>;
+  onDeleteOrder?: (orderId: string) => Promise<boolean>;
+  onAskConfirm?: (title: string, message: string, onConfirm: () => void) => void;
 }
 
 const STATUS_META: Record<OrderStatus, { label: string; className: string }> = {
@@ -32,9 +34,12 @@ export function AdminOrdersEditor({
   error,
   onRefresh,
   onUpdateStatus,
+  onDeleteOrder,
+  onAskConfirm,
 }: AdminOrdersEditorProps) {
   const [filterStatus, setFilterStatus] = useState<'todos' | OrderStatus>('todos');
   const [updatingId, setUpdatingId] = useState<string>('');
+  const [deletingId, setDeletingId] = useState<string>('');
 
   const filtered = orders.filter((o) =>
     filterStatus === 'todos' ? true : o.status === filterStatus,
@@ -52,6 +57,24 @@ export function AdminOrdersEditor({
     } finally {
       setUpdatingId('');
     }
+  };
+
+  const requestDeleteOrder = (order: Order) => {
+    if (!onDeleteOrder || !onAskConfirm) return;
+    onAskConfirm(
+      'Excluir pedido',
+      `Deseja excluir permanentemente o pedido ${order.code || order.id} de "${order.customerName}"? Esta ação não pode ser desfeita.`,
+      () => {
+        void (async () => {
+          setDeletingId(order.id);
+          try {
+            await onDeleteOrder(order.id);
+          } finally {
+            setDeletingId('');
+          }
+        })();
+      },
+    );
   };
 
   return (
@@ -173,7 +196,7 @@ export function AdminOrdersEditor({
                     <select
                       aria-label={`Alterar status do pedido ${order.code}`}
                       value={order.status}
-                      disabled={updatingId === order.id}
+                      disabled={updatingId === order.id || deletingId === order.id}
                       onChange={(e) => void handleStatusChange(order.id, e.target.value as OrderStatus)}
                       className="px-3 py-2 rounded-lg border border-[#E8DFD1] bg-[#FFFCF7] text-xs font-semibold text-[#1F1C18] disabled:opacity-60"
                     >
@@ -181,6 +204,18 @@ export function AdminOrdersEditor({
                       <option value="confirmado">Confirmado</option>
                       <option value="cancelado">Cancelado</option>
                     </select>
+                    {onDeleteOrder && onAskConfirm && (
+                      <button
+                        type="button"
+                        disabled={deletingId === order.id}
+                        onClick={() => requestDeleteOrder(order)}
+                        aria-label={`Excluir pedido ${order.code || order.id}`}
+                        title="Excluir pedido"
+                        className="p-2 rounded-lg border border-[#E8DFD1] bg-white hover:bg-red-50 hover:border-red-200 text-red-700 disabled:opacity-50"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
 

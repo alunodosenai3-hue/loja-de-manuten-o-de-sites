@@ -41,6 +41,11 @@ export interface UploadImageResult {
   url: string;
 }
 
+export interface BlobDeleteBatchResult {
+  deleted: string[];
+  failed: Array<{ url: string; error: string }>;
+}
+
 /**
  * Direct browser upload to Vercel Blob (public store) via @vercel/blob/client.
  * Validates JPG/PNG/WebP up to 5 MB on the client (and strictly again on /api/blob).
@@ -58,7 +63,6 @@ export async function uploadImageAsset(file: File): Promise<UploadImageResult> {
 
   const pathname = sanitizeUploadFilename(file.name, mime);
 
-  // Check /api/blob availability first via a lightweight error detection during upload()
   try {
     const blob = await upload(pathname, file, {
       access: 'public',
@@ -101,17 +105,51 @@ export async function uploadImageAsset(file: File): Promise<UploadImageResult> {
   }
 }
 
-export async function deleteBlobAsset(url: string): Promise<void> {
-  if (!url) return;
+function isManagedBlobClientUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
-    if (!parsed.hostname.endsWith('.blob.vercel-storage.com')) return;
-    await apiFetch('/api/blob', {
+    return parsed.protocol === 'https:' && parsed.hostname.endsWith('.blob.vercel-storage.com');
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteBlobAssets(urls: string[]): Promise<BlobDeleteBatchResult> {
+  const managed = [...new Set(urls.filter((u) => isManagedBlobClientUrl(u)))];
+  if (managed.length === 0) {
+    return { deleted: [], failed: [] };
+  }
+  try {
+    const res = await apiFetch('/api/blob', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ urls: managed }),
     });
+    const data = (await res.json().catch(() => ({}))) as Partial<BlobDeleteBatchResult> & { error?: string };
+    if (res.ok) {
+      return { deleted: data.deleted || managed, failed: data.failed || [] };
+    }
+    return {
+      deleted: data.deleted || [],
+      failed: data.failed && data.failed.length > 0
+        ? data.failed
+        : managed.map((url) => ({ url, error: data.error || 'Falha ao excluir imagem.' })),
+    };
   } catch {
-    // Ignore non-Blob or relative URLs
+    return {
+      deleted: [],
+      failed: managed.map((url) => ({ url, error: 'Falha de rede ao remover imagem no Vercel Blob.' })),
+    };
   }
+}
+
+export async function deleteBlobAsset(url: string): Promise<void> {
+  await deleteBlobAssets([url]);
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace('.', ',')} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`;
 }

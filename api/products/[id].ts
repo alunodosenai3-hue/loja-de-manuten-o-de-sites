@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Product } from '../../src/types/store.js';
 import { getAuthenticatedAdmin, requireAdmin } from '../_lib/auth.js';
-import { deleteBlobIfManaged } from '../_lib/blob.js';
+import { deleteBlobsStrict } from '../_lib/blob.js';
 import { isRedisConfigured } from '../_lib/env.js';
 import { extractDynamicIdFromUrl, readJsonBody, sendJson, setNoStore } from '../_lib/http.js';
 import { deleteProductById, getProductByIdOrSlug, upsertProduct } from '../_lib/redis.js';
@@ -90,17 +90,21 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
       const saved = await upsertProduct(updated);
 
-      // Delete old Vercel Blob images when replaced or cleared
-      const oldDesktopChanged = existing.imageUrl && existing.imageUrl !== saved.imageUrl;
-      const oldMobileChanged = existing.mobileImageUrl && existing.mobileImageUrl !== saved.mobileImageUrl;
-      if (oldDesktopChanged) {
-        await deleteBlobIfManaged(existing.imageUrl);
+      // Delete old Vercel Blob images strictly AFTER Redis save succeeded
+      const removedUrls: string[] = [];
+      if (existing.imageUrl && existing.imageUrl !== saved.imageUrl) {
+        removedUrls.push(existing.imageUrl);
       }
-      if (oldMobileChanged) {
-        await deleteBlobIfManaged(existing.mobileImageUrl);
+      if (existing.mobileImageUrl && existing.mobileImageUrl !== saved.mobileImageUrl) {
+        removedUrls.push(existing.mobileImageUrl);
       }
+      const blobResult = await deleteBlobsStrict(removedUrls);
 
-      sendJson(res, 200, { ok: true, product: saved });
+      sendJson(res, 200, {
+        ok: true,
+        product: saved,
+        failedBlobUrls: blobResult.failed,
+      });
     } catch (err) {
       console.error('[PUT /api/products/[id]] Erro:', err instanceof Error ? err.message : err);
       sendJson(res, 400, {
@@ -115,18 +119,32 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (!admin) return;
 
     try {
-      const removed = await deleteProductById(idOrSlug);
-      if (!removed) {
+      // 1. Check product and delete associated Blob images FIRST (if Blob fails, keep Redis record so reference isn't lost!)
+      const existing = await getProductByIdOrSlug(idOrSlug);
+      if (!existing) {
         sendJson(res, 404, { error: 'Produto não encontrado.' });
         return;
       }
 
-      await Promise.all([
-        deleteBlobIfManaged(removed.imageUrl),
-        deleteBlobIfManaged(removed.mobileImageUrl),
-      ]);
+      const imageUrls = [existing.imageUrl, existing.mobileImageUrl].filter(Boolean) as string[];
+      const blobResult = await deleteBlobsStrict(imageUrls);
+      if (blobResult.failed.length > 0) {
+        sendJson(res, 502, {
+          ok: false,
+          error: 'Não foi possível excluir uma ou mais imagens do produto no Vercel Blob. O produto foi mantido para você tentar novamente sem perder as referências.',
+          failedBlobUrls: blobResult.failed,
+        });
+        return;
+      }
 
-      sendJson(res, 200, { ok: true, id: removed.id });
+      // 2. Delete product record from all Redis hashes, indexes, and store:state
+      const removed = await deleteProductById(existing.id);
+      if (!removed) {
+        sendJson(res, 404, { error: 'Produto não encontrado no Redis.' });
+        return;
+      }
+
+      sendJson(res, 200, { ok: true, id: removed.id, deletedBlobUrls: blobResult.deleted });
     } catch (err) {
       console.error('[DELETE /api/products/[id]] Erro:', err instanceof Error ? err.message : err);
       sendJson(res, 500, { error: 'Erro ao excluir o produto.' });

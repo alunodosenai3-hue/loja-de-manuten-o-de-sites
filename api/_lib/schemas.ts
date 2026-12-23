@@ -123,6 +123,36 @@ export const deleteBlobSchema = z.object({
     ),
 });
 
+export const cleanupBlobsSchema = z.object({
+  action: z.literal('cleanup'),
+  urls: z
+    .array(
+      z
+        .string()
+        .trim()
+        .url('URL de arquivo inválida.')
+        .refine(
+          (value) => {
+            try {
+              const parsed = new URL(value);
+              return parsed.protocol === 'https:' && parsed.hostname.endsWith('.blob.vercel-storage.com');
+            } catch {
+              return false;
+            }
+          },
+          { message: 'Somente URLs do Vercel Blob são permitidas.' },
+        ),
+    )
+    .min(1, 'Selecione ao menos um arquivo para remover.')
+    .max(500, 'Limite máximo de 500 arquivos por vez.'),
+});
+
+export const categoryDeleteSchema = z.object({
+  id: z.string().trim().min(1, 'Informe o ID da categoria.').max(80),
+  mode: z.enum(['move', 'delete']),
+  targetCategoryId: z.string().trim().max(80).optional(),
+});
+
 export const storeDataSchema = z.object({
   header: z.object({
     storeName: z.string().trim().min(1).max(120),

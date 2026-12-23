@@ -1,12 +1,8 @@
 import { useRef, useState } from 'react';
-import { AlertTriangle, Info, Monitor, Smartphone, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, Clock, Info, Monitor, Smartphone, Trash2, Upload, X } from 'lucide-react';
 import { SafeImage } from '../SafeImage';
-import {
-  ALLOWED_IMAGE_MIME_TYPES,
-  deleteBlobAsset,
-  MAX_IMAGE_BYTES,
-  uploadImageAsset,
-} from '../../utils/api';
+import { ALLOWED_IMAGE_MIME_TYPES, MAX_IMAGE_BYTES } from '../../utils/api';
+import { usePendingUploads } from '../../utils/pendingUploads';
 
 interface ImageUploadFieldProps {
   label: string;
@@ -29,10 +25,12 @@ export function ImageUploadField({
   onChange,
 }: ImageUploadFieldProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
+  const { registerPendingFile, discardPendingUrl, isPendingUrl } = usePendingUploads();
 
-  const handleFileChange = async (file: File | undefined) => {
+  const pendingUpload = isPendingUrl(value);
+
+  const handleFileChange = (file: File | undefined) => {
     if (!file) return;
     setError('');
 
@@ -45,22 +43,14 @@ export function ImageUploadField({
       return;
     }
 
-    setUploading(true);
-    try {
-      const previousUrl = value;
-      const result = await uploadImageAsset(file);
-      onChange(result.url);
-      if (previousUrl && previousUrl !== result.url) {
-        void deleteBlobAsset(previousUrl);
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Falha de rede ao enviar a imagem. Tente novamente.',
-      );
-    } finally {
-      setUploading(false);
-      if (inputRef.current) inputRef.current.value = '';
+    // Discard any previous unsaved pending preview; NEVER delete saved Blob URLs before Save succeeds.
+    if (isPendingUrl(value)) {
+      discardPendingUrl(value);
     }
+
+    const previewUrl = registerPendingFile(file);
+    onChange(previewUrl);
+    if (inputRef.current) inputRef.current.value = '';
   };
 
   return (
@@ -86,23 +76,18 @@ export function ImageUploadField({
             type="file"
             accept="image/png,image/jpeg,image/webp"
             className="hidden"
-            onChange={(e) => void handleFileChange(e.target.files?.[0])}
+            onChange={(e) => handleFileChange(e.target.files?.[0])}
           />
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={uploading}
               onClick={() => inputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-60 text-white text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold transition-colors"
             >
               <Upload className="w-4 h-4" aria-hidden="true" />
               <span>
-                {uploading
-                  ? 'Enviando...'
-                  : value
-                    ? 'Substituir imagem'
-                    : 'Enviar imagem'}
+                {value ? 'Substituir imagem' : 'Selecionar imagem'}
               </span>
             </button>
 
@@ -111,6 +96,9 @@ export function ImageUploadField({
                 type="button"
                 onClick={() => {
                   setError('');
+                  if (isPendingUrl(value)) {
+                    discardPendingUrl(value);
+                  }
                   onChange('');
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E8DFD1] bg-white hover:bg-red-50 hover:text-red-700 hover:border-red-200 text-xs font-medium text-[#4A433A] transition-colors"
@@ -120,6 +108,15 @@ export function ImageUploadField({
               </button>
             )}
           </div>
+
+          {pendingUpload && (
+            <div className="flex items-start gap-2 rounded-lg border border-[#F59E0B]/50 bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
+              <Clock className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#D97706]" aria-hidden="true" />
+              <span>
+                Imagem pronta para envio. Ela só será enviada ao armazenamento quando você clicar em <strong>Salvar</strong> (e a imagem antiga só será apagada após salvar com sucesso).
+              </span>
+            </div>
+          )}
 
           {recommendedSize && (
             <div className="flex items-start gap-2 rounded-lg border border-[#BAE6FD] bg-[#F0F9FF] px-3 py-2 text-xs text-[#0C4A6E]">
@@ -131,7 +128,7 @@ export function ImageUploadField({
           )}
 
           <p className="text-xs text-[#6E6559]">
-            Formatos aceitos: PNG, JPG ou WEBP (máximo 5 MB).
+            Formatos aceitos: JPG, PNG ou WebP (máximo 5 MB).
           </p>
 
           {error && (
@@ -151,7 +148,7 @@ interface ResponsiveImageUploadFieldProps {
   desktopValue: string;
   mobileValue?: string;
   altText?: string;
-  token: string;
+  token?: string;
   desktopRecommendedSize: string;
   mobileRecommendedSize: string;
   desktopAspectClass?: string;

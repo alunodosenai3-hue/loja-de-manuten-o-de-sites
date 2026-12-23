@@ -2,10 +2,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { SiteTexts, StoreData } from '../src/types/store.js';
 import { DEFAULT_SITE_TEXTS } from '../src/utils/siteTexts.js';
 import { requireAdmin } from './_lib/auth.js';
-import { cleanupRemovedBlobs } from './_lib/blob.js';
+import { cleanupRemovedBlobs, deleteBlobsStrict } from './_lib/blob.js';
 import { isRedisConfigured } from './_lib/env.js';
 import { getQueryParam, readJsonBody, sendJson, setNoStore } from './_lib/http.js';
 import {
+  deleteCategoryWithMode,
   deleteContactMessageRedis,
   getStoreState,
   listContactMessagesRedis,
@@ -14,6 +15,7 @@ import {
   setContactMessageReadRedis,
 } from './_lib/redis.js';
 import {
+  categoryDeleteSchema,
   formatCentsToPriceString,
   formatZodError,
   slugifyText,
@@ -36,6 +38,46 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   const resource = getQueryParam(req, 'resource');
   const id = getQueryParam(req, 'id').trim();
+
+  // Category delete (move products OR cascade delete products + Blob images)
+  if (resource === 'category' && method === 'DELETE') {
+    const mode = getQueryParam(req, 'mode');
+    const targetCategoryId = getQueryParam(req, 'targetCategoryId').trim() || undefined;
+    const parsed = categoryDeleteSchema.safeParse({ id, mode, targetCategoryId });
+    if (!parsed.success) {
+      sendJson(res, 400, { error: formatZodError(parsed.error) });
+      return;
+    }
+
+    try {
+      const outcome = await deleteCategoryWithMode(
+        parsed.data.id,
+        parsed.data.mode,
+        parsed.data.targetCategoryId,
+      );
+      if (!outcome.ok) {
+        sendJson(res, outcome.status, { error: outcome.error });
+        return;
+      }
+
+      const blobResult =
+        outcome.removedImageUrls.length > 0
+          ? await deleteBlobsStrict(outcome.removedImageUrls)
+          : { deleted: [], failed: [] };
+
+      sendJson(res, 200, {
+        ok: true,
+        store: outcome.store,
+        movedCount: outcome.movedCount,
+        deletedProductsCount: outcome.deletedProductsCount,
+        failedBlobUrls: blobResult.failed,
+      });
+    } catch (err) {
+      console.error('[DELETE /api/admin?resource=category] Erro:', err instanceof Error ? err.message : err);
+      sendJson(res, 500, { error: 'Erro ao excluir a categoria.' });
+    }
+    return;
+  }
 
   // Contact messages sub-resource
   if (resource === 'messages') {
@@ -161,10 +203,17 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         siteTexts: mergedTexts,
       };
 
+      // 1. Save permanently in Redis (no TTL)
       const saved = await saveStoreState(nextStore);
-      await cleanupRemovedBlobs(previous, saved);
 
-      sendJson(res, 200, { ok: true, store: saved });
+      // 2. Delete replaced/removed Blob images ONLY AFTER Redis save succeeded
+      const blobCleanup = await cleanupRemovedBlobs(previous, saved);
+
+      sendJson(res, 200, {
+        ok: true,
+        store: saved,
+        failedBlobUrls: blobCleanup.failed,
+      });
     } catch (err) {
       console.error('[PUT /api/admin] Erro:', err instanceof Error ? err.message : err);
       sendJson(res, 400, {
@@ -174,6 +223,6 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
 
-  res.setHeader('Allow', 'GET, PUT');
+  res.setHeader('Allow', 'GET, PUT, DELETE');
   sendJson(res, 405, { error: 'Método não permitido.' });
 }

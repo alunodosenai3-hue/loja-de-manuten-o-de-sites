@@ -1,9 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { requireAdmin } from './_lib/auth.js';
 import { isRedisConfigured } from './_lib/env.js';
-import { getClientIp, readJsonBody, sendJson, setNoStore } from './_lib/http.js';
+import { getClientIp, getQueryParam, readJsonBody, sendJson, setNoStore } from './_lib/http.js';
 import { checkRateLimit } from './_lib/ratelimit.js';
-import { createOrderAtomic, listOrders, updateOrderStatus } from './_lib/redis.js';
+import { createOrderAtomic, deleteOrderById, listOrders, updateOrderStatus } from './_lib/redis.js';
 import {
   createOrderSchema,
   formatZodError,
@@ -107,6 +107,30 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
 
-  res.setHeader('Allow', 'GET, POST, PATCH');
+  if (method === 'DELETE') {
+    const admin = await requireAdmin(req, res);
+    if (!admin) return;
+
+    const id = getQueryParam(req, 'id').trim();
+    if (!id) {
+      sendJson(res, 400, { error: 'Informe o identificador do pedido.' });
+      return;
+    }
+
+    try {
+      const removed = await deleteOrderById(id);
+      if (!removed) {
+        sendJson(res, 404, { error: 'Pedido não encontrado.' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, id });
+    } catch (err) {
+      console.error('[DELETE /api/orders] Erro:', err instanceof Error ? err.message : err);
+      sendJson(res, 500, { error: 'Erro ao excluir o pedido.' });
+    }
+    return;
+  }
+
+  res.setHeader('Allow', 'GET, POST, PATCH, DELETE');
   sendJson(res, 405, { error: 'Método não permitido.' });
 }

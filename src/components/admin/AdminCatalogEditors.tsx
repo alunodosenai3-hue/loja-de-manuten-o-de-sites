@@ -17,6 +17,7 @@ import {
   parsePriceInputToCents,
 } from '../../utils/storeHelpers';
 import { apiFetch } from '../../utils/api';
+import { usePendingUploads } from '../../utils/pendingUploads';
 
 interface BannerLinkFieldProps {
   store: StoreData;
@@ -135,6 +136,8 @@ interface ProductsEditorProps {
   token: string;
   saving: boolean;
   onSaveStore: (next: StoreData, successMsg?: string) => Promise<boolean>;
+  onStoreSnapshotUpdated?: (next: StoreData, message?: string) => void;
+  onReportFailedBlobs?: (items: Array<{ url: string; error: string }>) => void;
   onAskConfirm: (title: string, message: string, onConfirm: () => void) => void;
 }
 
@@ -143,6 +146,8 @@ export function ProductsEditor({
   token,
   saving,
   onSaveStore,
+  onStoreSnapshotUpdated,
+  onReportFailedBlobs,
   onAskConfirm,
 }: ProductsEditorProps) {
   const [filterCat, setFilterCat] = useState('all');
@@ -151,7 +156,10 @@ export function ProductsEditor({
   const [previewing, setPreviewing] = useState<Product | null>(null);
 
   const [productApiError, setProductApiError] = useState('');
+  const [listError, setListError] = useState('');
   const [productApiBusy, setProductApiBusy] = useState(false);
+  const [deletingProductId, setDeletingProductId] = useState('');
+  const { flushPendingUploads, commitPendingUrls, rollbackUploadedUrls } = usePendingUploads();
 
   const filtered = [...store.products]
     .filter((p) => (filterCat === 'all' ? true : p.categoryId === filterCat))
@@ -192,6 +200,7 @@ export function ProductsEditor({
   const handleSaveProduct = async () => {
     if (!editing || !editing.name.trim()) return;
     setProductApiError('');
+    setListError('');
     setProductApiBusy(true);
 
     const priceCents =
@@ -203,16 +212,25 @@ export function ProductsEditor({
         ? Math.round(editing.stock)
         : 0;
 
-    const payload: Product = {
+    const rawPayload: Product = {
       ...editing,
       priceCents,
       stock,
       price: editing.price.trim() || (priceCents > 0 ? (priceCents / 100).toFixed(2).replace('.', ',') : ''),
     };
 
-    const exists = store.products.some((p) => p.id === payload.id);
+    const exists = store.products.some((p) => p.id === rawPayload.id);
+    let uploadedUrls: string[] = [];
+    let usedPreviewUrls: string[] = [];
 
     try {
+      // 1. Upload queued images ONLY when clicking Save
+      const flushed = await flushPendingUploads(rawPayload);
+      uploadedUrls = flushed.uploadedUrls;
+      usedPreviewUrls = flushed.usedPreviewUrls;
+      const payload = flushed.resolved;
+
+      // 2. Persist in Redis via /api/products (backend deletes replaced old Blob URLs AFTER save succeeds)
       const res = await apiFetch(
         exists ? `/api/products/${encodeURIComponent(payload.id)}` : '/api/products',
         {
@@ -221,36 +239,64 @@ export function ProductsEditor({
           body: JSON.stringify(payload),
         },
       );
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; product?: Product; error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        product?: Product;
+        failedBlobUrls?: Array<{ url: string; error: string }>;
+        error?: string;
+      };
 
-      if (res.ok && data.product) {
-        const savedProd = data.product;
-        const updatedProducts = exists
-          ? store.products.map((p) => (p.id === savedProd.id ? savedProd : p))
-          : [...store.products, savedProd];
-        await onSaveStore(
-          { ...store, products: updatedProducts },
+      if (!res.ok || !data.product) {
+        // Roll back newly uploaded Blob images while keeping local File refs for retry
+        const rollbackFailed = await rollbackUploadedUrls(uploadedUrls);
+        const rollbackNote =
+          rollbackFailed.length > 0
+            ? ` Atenção: não foi possível desfazer ${rollbackFailed.length} upload(s) recém-enviado(s).`
+            : '';
+        setProductApiError((data.error || 'Não foi possível salvar o produto.') + rollbackNote);
+        return;
+      }
+
+      commitPendingUrls(usedPreviewUrls);
+
+      if (data.failedBlobUrls && data.failedBlobUrls.length > 0) {
+        onReportFailedBlobs?.(data.failedBlobUrls);
+      }
+
+      const savedProd = data.product;
+      const updatedProducts = exists
+        ? store.products.map((p) => (p.id === savedProd.id ? savedProd : p))
+        : [...store.products, savedProd];
+      const nextStore: StoreData = { ...store, products: updatedProducts };
+
+      if (onStoreSnapshotUpdated) {
+        onStoreSnapshotUpdated(
+          nextStore,
           exists ? 'Produto atualizado e salvo com sucesso.' : 'Novo produto cadastrado com sucesso.',
         );
-        setEditing(null);
       } else {
-        setProductApiError(data.error || 'Não foi possível salvar o produto.');
+        await onSaveStore(
+          nextStore,
+          exists ? 'Produto atualizado e salvo com sucesso.' : 'Novo produto cadastrado com sucesso.',
+        );
       }
-    } catch {
-      const updatedProducts = exists
-        ? store.products.map((p) => (p.id === payload.id ? payload : p))
-        : [...store.products, payload];
-      const ok = await onSaveStore(
-        { ...store, products: updatedProducts },
-        exists ? 'Produto atualizado e salvo com sucesso.' : 'Novo produto cadastrado com sucesso.',
+      setEditing(null);
+    } catch (err) {
+      if (uploadedUrls.length > 0) {
+        await rollbackUploadedUrls(uploadedUrls);
+      }
+      setProductApiError(
+        err instanceof Error
+          ? err.message
+          : 'Erro de comunicação com o servidor ao salvar o produto. Tente novamente.',
       );
-      if (ok) setEditing(null);
     } finally {
       setProductApiBusy(false);
     }
   };
 
   const toggleActive = async (prod: Product) => {
+    setListError('');
     const nextActive = !prod.active;
     try {
       const res = await apiFetch(`/api/products/${encodeURIComponent(prod.id)}`, {
@@ -258,43 +304,69 @@ export function ProductsEditor({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ active: nextActive }),
       });
-      if (res.ok) {
-        const updatedProducts = store.products.map((p) =>
-          p.id === prod.id ? { ...p, active: nextActive } : p,
-        );
-        await onSaveStore(
-          { ...store, products: updatedProducts },
-          nextActive ? 'Produto exibido na loja com sucesso.' : 'Produto ocultado da loja com sucesso.',
-        );
+      const data = (await res.json().catch(() => ({}))) as { product?: Product; error?: string };
+      if (!res.ok) {
+        setListError(data.error || 'Não foi possível alterar a visibilidade do produto.');
         return;
       }
+      const updatedProducts = store.products.map((p) =>
+        p.id === prod.id ? (data.product || { ...p, active: nextActive }) : p,
+      );
+      const nextStore = { ...store, products: updatedProducts };
+      const msg = nextActive ? 'Produto exibido na loja com sucesso.' : 'Produto ocultado da loja com sucesso.';
+      if (onStoreSnapshotUpdated) {
+        onStoreSnapshotUpdated(nextStore, msg);
+      } else {
+        await onSaveStore(nextStore, msg);
+      }
     } catch {
-      // Fallback to store sync
+      setListError('Falha de rede ao alterar visibilidade do produto.');
     }
-    const updatedProducts = store.products.map((p) =>
-      p.id === prod.id ? { ...p, active: nextActive } : p,
-    );
-    await onSaveStore(
-      { ...store, products: updatedProducts },
-      nextActive ? 'Produto exibido na loja com sucesso.' : 'Produto ocultado da loja com sucesso.',
-    );
   };
 
   const requestDelete = (prod: Product) => {
     onAskConfirm(
       'Excluir produto',
-      `Deseja realmente excluir "${prod.name}"? As imagens vinculadas no armazenamento também serão removidas.`,
+      `Deseja realmente excluir "${prod.name}"? O registro será removido do banco de dados e todas as imagens vinculadas no Vercel Blob também serão apagadas.`,
       () => {
         void (async () => {
+          setListError('');
+          setDeletingProductId(prod.id);
           try {
-            await apiFetch(`/api/products/${encodeURIComponent(prod.id)}`, {
+            const res = await apiFetch(`/api/products/${encodeURIComponent(prod.id)}`, {
               method: 'DELETE',
             });
+            const data = (await res.json().catch(() => ({}))) as {
+              ok?: boolean;
+              error?: string;
+              failedBlobUrls?: Array<{ url: string; error: string }>;
+            };
+            if (!res.ok) {
+              if (data.failedBlobUrls && data.failedBlobUrls.length > 0) {
+                onReportFailedBlobs?.(data.failedBlobUrls);
+              }
+              setListError(
+                data.error ||
+                  'Não foi possível excluir o produto. As referências foram mantidas para que você possa tentar novamente.',
+              );
+              return;
+            }
+            const nextStore: StoreData = {
+              ...store,
+              products: store.products.filter((p) => p.id !== prod.id),
+            };
+            if (onStoreSnapshotUpdated) {
+              onStoreSnapshotUpdated(nextStore, 'Produto e imagens excluídos permanentemente.');
+            } else {
+              await onSaveStore(nextStore, 'Produto excluído com sucesso.');
+            }
           } catch {
-            // Continue removing from store snapshot
+            setListError(
+              'Falha de conexão ao excluir o produto. O item foi mantido para que você possa tentar novamente.',
+            );
+          } finally {
+            setDeletingProductId('');
           }
-          const updatedProducts = store.products.filter((p) => p.id !== prod.id);
-          await onSaveStore({ ...store, products: updatedProducts }, 'Produto excluído com sucesso.');
         })();
       },
     );
@@ -347,6 +419,12 @@ export function ProductsEditor({
           ))}
         </select>
       </div>
+
+      {listError && (
+        <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-medium text-red-900">
+          {listError}
+        </div>
+      )}
 
       {filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[#E8DFD1] bg-white p-10 text-center text-sm text-[#5A5248]">
@@ -424,10 +502,11 @@ export function ProductsEditor({
                 </button>
                 <button
                   type="button"
+                  disabled={deletingProductId === prod.id}
                   onClick={() => requestDelete(prod)}
                   aria-label={`Excluir ${prod.name}`}
                   title="Excluir produto"
-                  className="p-2 rounded-lg border border-[#E8DFD1] bg-white hover:bg-red-50 text-red-700"
+                  className="p-2 rounded-lg border border-[#E8DFD1] bg-white hover:bg-red-50 text-red-700 disabled:opacity-50"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -748,6 +827,11 @@ interface CategoriesEditorProps {
   store: StoreData;
   saving: boolean;
   onSaveStore: (next: StoreData, successMsg?: string) => Promise<boolean>;
+  onDeleteCategory: (
+    categoryId: string,
+    mode: 'move' | 'delete',
+    targetCategoryId?: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   onAskConfirm: (title: string, message: string, onConfirm: () => void) => void;
 }
 
@@ -755,9 +839,15 @@ export function CategoriesEditor({
   store,
   saving,
   onSaveStore,
+  onDeleteCategory,
   onAskConfirm,
 }: CategoriesEditorProps) {
   const [editing, setEditing] = useState<Category | null>(null);
+  const [deletingCat, setDeletingCat] = useState<{ cat: Category; count: number } | null>(null);
+  const [deleteMode, setDeleteMode] = useState<'move' | 'delete'>('move');
+  const [targetCategoryId, setTargetCategoryId] = useState<string>('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const sorted = [...store.categories].sort((a, b) => a.displayOrder - b.displayOrder);
 
   const startNew = () => {
@@ -788,16 +878,46 @@ export function CategoriesEditor({
 
   const requestDelete = (cat: Category) => {
     const count = store.products.filter((p) => p.categoryId === cat.id).length;
+    if (count > 0) {
+      const others = store.categories.filter((c) => c.id !== cat.id);
+      setDeleteError('');
+      setDeleteMode(others.length > 0 ? 'move' : 'delete');
+      setTargetCategoryId(others[0]?.id || '');
+      setDeletingCat({ cat, count });
+      return;
+    }
+
     onAskConfirm(
       'Excluir categoria',
-      count > 0
-        ? `Atenção: existem ${count} produto(s) vinculados a "${cat.name}". Excluir a categoria não apaga os produtos automaticamente, mas eles ficarão sem categoria até serem reatribuídos. Deseja continuar?`
-        : `Deseja excluir a categoria "${cat.name}"?`,
+      `Deseja realmente excluir a categoria "${cat.name}"?`,
       () => {
-        const updated = store.categories.filter((c) => c.id !== cat.id);
-        void onSaveStore({ ...store, categories: updated }, 'Categoria excluída com sucesso.');
+        void onDeleteCategory(cat.id, 'delete');
       },
     );
+  };
+
+  const confirmDeleteWithProducts = async () => {
+    if (!deletingCat) return;
+    setDeleteError('');
+    if (deleteMode === 'move' && !targetCategoryId) {
+      setDeleteError('Selecione uma categoria de destino para mover os produtos.');
+      return;
+    }
+    setDeleteBusy(true);
+    try {
+      const result = await onDeleteCategory(
+        deletingCat.cat.id,
+        deleteMode,
+        deleteMode === 'move' ? targetCategoryId : undefined,
+      );
+      if (!result.ok) {
+        setDeleteError(result.error || 'Não foi possível excluir a categoria.');
+        return;
+      }
+      setDeletingCat(null);
+    } finally {
+      setDeleteBusy(false);
+    }
   };
 
   return (
@@ -978,6 +1098,133 @@ export function CategoriesEditor({
           </div>
         </div>
       )}
+
+      {deletingCat && (() => {
+        const otherCategories = store.categories.filter((c) => c.id !== deletingCat.cat.id);
+        return (
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-[#E8DFD1] max-w-lg w-full p-6 space-y-4 shadow-xl">
+              <div className="flex items-center justify-between border-b border-[#E8DFD1] pb-3">
+                <h3 className="font-display text-lg font-bold text-[#1F1C18]">
+                  Excluir categoria com produtos vinculados
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setDeletingCat(null)}
+                  aria-label="Fechar"
+                  className="p-1 rounded hover:bg-[#F7F3EC]"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <p className="text-sm text-[#4A433A]">
+                A categoria <strong>&ldquo;{deletingCat.cat.name}&rdquo;</strong> possui{' '}
+                <strong>{deletingCat.count} produto(s)</strong> vinculado(s). O que deseja fazer com eles?
+              </p>
+
+              <div className="space-y-3">
+                <label
+                  className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
+                    deleteMode === 'move'
+                      ? 'border-[#0284C7] bg-[#F0F9FF]'
+                      : 'border-[#E8DFD1] bg-[#FFFCF7]'
+                  } ${otherCategories.length === 0 ? 'opacity-50 cursor-not-allowed' : ''}`}
+                >
+                  <input
+                    type="radio"
+                    name="cat-delete-mode"
+                    value="move"
+                    disabled={otherCategories.length === 0}
+                    checked={deleteMode === 'move'}
+                    onChange={() => setDeleteMode('move')}
+                    className="mt-1"
+                  />
+                  <div className="flex-1 space-y-2">
+                    <p className="text-sm font-semibold text-[#1F1C18]">
+                      Mover os {deletingCat.count} produto(s) para outra categoria
+                    </p>
+                    {otherCategories.length === 0 ? (
+                      <p className="text-xs text-[#6E6559]">
+                        Não há outra categoria cadastrada para receber os produtos.
+                      </p>
+                    ) : (
+                      deleteMode === 'move' && (
+                        <select
+                          aria-label="Categoria de destino"
+                          value={targetCategoryId}
+                          onChange={(e) => setTargetCategoryId(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg border border-[#E8DFD1] bg-white text-sm"
+                        >
+                          {otherCategories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      )
+                    )}
+                  </div>
+                </label>
+
+                <label
+                  className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors ${
+                    deleteMode === 'delete'
+                      ? 'border-red-500 bg-red-50'
+                      : 'border-[#E8DFD1] bg-[#FFFCF7]'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="cat-delete-mode"
+                    value="delete"
+                    checked={deleteMode === 'delete'}
+                    onChange={() => setDeleteMode('delete')}
+                    className="mt-1"
+                  />
+                  <div className="flex-1">
+                    <p className="text-sm font-semibold text-red-900">
+                      Excluir os {deletingCat.count} produto(s) junto com a categoria
+                    </p>
+                    <p className="text-xs text-red-800 mt-0.5">
+                      Os produtos e todas as suas imagens no Vercel Blob serão apagados permanentemente.
+                    </p>
+                  </div>
+                </label>
+              </div>
+
+              {deleteError && (
+                <p role="alert" className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                  {deleteError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#E8DFD1]">
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={() => setDeletingCat(null)}
+                  className="px-4 py-2 rounded-lg border border-[#E8DFD1] text-sm"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={() => void confirmDeleteWithProducts()}
+                  className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-semibold"
+                >
+                  {deleteBusy
+                    ? 'Excluindo...'
+                    : deleteMode === 'move'
+                      ? 'Mover produtos e excluir categoria'
+                      : 'Excluir categoria e produtos'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -1345,6 +1592,7 @@ interface SecondaryBannersEditorProps {
   token: string;
   saving: boolean;
   onSaveStore: (next: StoreData, successMsg?: string) => Promise<boolean>;
+  onAskConfirm: (title: string, message: string, onConfirm: () => void) => void;
 }
 
 export function SecondaryBannersEditor({
@@ -1352,84 +1600,143 @@ export function SecondaryBannersEditor({
   token,
   saving,
   onSaveStore,
+  onAskConfirm,
 }: SecondaryBannersEditorProps) {
   const [editing, setEditing] = useState<SecondaryBanner | null>(null);
   const sorted = [...store.secondaryBanners].sort((a, b) => a.displayOrder - b.displayOrder);
 
+  const startNew = () => {
+    if (store.secondaryBanners.length >= 4) return;
+    const nextNum = store.secondaryBanners.length + 1;
+    setEditing({
+      id: `sec-${Date.now()}`,
+      slotLabel: `Banner secundário ${nextNum}`,
+      imageUrl: '',
+      altText: '',
+      targetUrl: '',
+      displayOrder: nextNum,
+      active: true,
+      isDemo: false,
+    });
+  };
+
   const handleSave = async () => {
     if (!editing) return;
-    const updated = store.secondaryBanners.map((b) => (b.id === editing.id ? editing : b));
+    const exists = store.secondaryBanners.some((b) => b.id === editing.id);
+    const updated = exists
+      ? store.secondaryBanners.map((b) => (b.id === editing.id ? editing : b))
+      : [...store.secondaryBanners, editing];
     const ok = await onSaveStore(
       { ...store, secondaryBanners: updated },
-      'Banner secundário 4:3 salvo com sucesso.',
+      exists ? 'Banner secundário 4:3 salvo com sucesso.' : 'Novo banner secundário criado com sucesso.',
     );
     if (ok) setEditing(null);
   };
 
+  const requestDelete = (banner: SecondaryBanner) => {
+    onAskConfirm(
+      'Excluir banner secundário',
+      `Deseja remover "${banner.slotLabel}"? As imagens vinculadas serão apagadas do armazenamento após salvar.`,
+      () => {
+        const updated = store.secondaryBanners.filter((b) => b.id !== banner.id);
+        void onSaveStore({ ...store, secondaryBanners: updated }, 'Banner secundário excluído com sucesso.');
+      },
+    );
+  };
+
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="font-display text-2xl font-bold text-[#1F1C18]">
-          Banners Secundários (Proporção 4:3)
-        </h2>
-        <p className="text-sm text-[#5A5248]">
-          Quatro banners exibidos lado a lado no computador e reorganizados automaticamente em telas menores.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="font-display text-2xl font-bold text-[#1F1C18]">
+            Banners Secundários (Proporção 4:3)
+          </h2>
+          <p className="text-sm text-[#5A5248]">
+            Até quatro banners exibidos lado a lado no computador e reorganizados automaticamente em telas menores.
+          </p>
+        </div>
+        {store.secondaryBanners.length < 4 && (
+          <button
+            type="button"
+            onClick={startNew}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#F59E0B] hover:bg-[#D97706] text-[#1F1C18] text-sm font-semibold shrink-0"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            <span>Adicionar banner ({store.secondaryBanners.length}/4)</span>
+          </button>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {sorted.map((banner) => (
-          <div key={banner.id} className="bg-white rounded-xl border border-[#E8DFD1] overflow-hidden flex flex-col">
-            <div className="aspect-[4/3] bg-[#F7F3EC]">
-              <SafeImage
-                src={banner.imageUrl}
-                alt={banner.altText || banner.slotLabel}
-                className="w-full h-full object-cover"
-              />
-            </div>
-            <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
-              <div>
-                <p className="font-semibold text-sm text-[#1F1C18]">{banner.slotLabel}</p>
-                <p className="text-xs text-[#6E6559] truncate">
-                  Ordem {banner.displayOrder} · {banner.targetUrl || 'Sem link'}
-                </p>
+      {sorted.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[#E8DFD1] bg-white p-10 text-center text-sm text-[#5A5248]">
+          Nenhum banner secundário cadastrado ainda. Clique em &ldquo;Adicionar banner&rdquo; para criar um.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {sorted.map((banner) => (
+            <div key={banner.id} className="bg-white rounded-xl border border-[#E8DFD1] overflow-hidden flex flex-col">
+              <div className="aspect-[4/3] bg-[#F7F3EC]">
+                <SafeImage
+                  src={banner.imageUrl}
+                  alt={banner.altText || banner.slotLabel}
+                  className="w-full h-full object-cover"
+                />
               </div>
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void onSaveStore(
-                      {
-                        ...store,
-                        secondaryBanners: store.secondaryBanners.map((b) =>
-                          b.id === banner.id ? { ...b, active: !b.active } : b,
-                        ),
-                      },
-                      `Banner ${!banner.active ? 'ativado' : 'desativado'}.`,
-                    )
-                  }
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold border ${
-                    banner.active
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                      : 'bg-[#F7F3EC] border-[#E8DFD1] text-[#6E6559]'
-                  }`}
-                >
-                  {banner.active ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                  <span>{banner.active ? 'Ativo' : 'Oculto'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditing({ ...banner })}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#E8DFD1] bg-white hover:bg-[#FFFBEB] text-xs font-semibold"
-                >
-                  <Pencil className="w-3.5 h-3.5 text-[#D97706]" aria-hidden="true" />
-                  <span>Editar</span>
-                </button>
+              <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
+                <div>
+                  <p className="font-semibold text-sm text-[#1F1C18]">{banner.slotLabel}</p>
+                  <p className="text-xs text-[#6E6559] truncate">
+                    Ordem {banner.displayOrder} · {banner.targetUrl || 'Sem link'}
+                  </p>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void onSaveStore(
+                        {
+                          ...store,
+                          secondaryBanners: store.secondaryBanners.map((b) =>
+                            b.id === banner.id ? { ...b, active: !b.active } : b,
+                          ),
+                        },
+                        `Banner ${!banner.active ? 'ativado' : 'desativado'}.`,
+                      )
+                    }
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold border ${
+                      banner.active
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-[#F7F3EC] border-[#E8DFD1] text-[#6E6559]'
+                    }`}
+                  >
+                    {banner.active ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                    <span>{banner.active ? 'Ativo' : 'Oculto'}</span>
+                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setEditing({ ...banner })}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E8DFD1] bg-white hover:bg-[#FFFBEB] text-xs font-semibold"
+                    >
+                      <Pencil className="w-3.5 h-3.5 text-[#D97706]" aria-hidden="true" />
+                      <span>Editar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => requestDelete(banner)}
+                      aria-label={`Excluir ${banner.slotLabel}`}
+                      title="Excluir banner"
+                      className="p-1.5 rounded-lg border border-[#E8DFD1] bg-white hover:bg-red-50 text-red-700"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
 
       {editing && (
         <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">

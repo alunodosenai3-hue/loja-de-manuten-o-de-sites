@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   FileText,
   FolderTree,
+  HardDrive,
   Image,
   LayoutDashboard,
   LayoutGrid,
@@ -14,6 +15,7 @@ import {
   Package,
   Palette,
   PanelBottom,
+  RefreshCw,
   Settings,
   ShoppingBag,
   Type,
@@ -21,7 +23,8 @@ import {
   X,
 } from 'lucide-react';
 import type { AuthStatus, ContactMessage, Order, OrderStatus, StoreData } from '../../types/store';
-import { apiFetch } from '../../utils/api';
+import { apiFetch, deleteBlobAssets } from '../../utils/api';
+import { PendingUploadsProvider, usePendingUploads } from '../../utils/pendingUploads';
 import { ConfirmModal } from './AdminHelpers';
 import {
   CategoriesEditor,
@@ -62,7 +65,15 @@ interface AdminPanelProps {
   onBackToStore: () => void;
 }
 
-export function AdminPanel({
+export function AdminPanel(props: AdminPanelProps) {
+  return (
+    <PendingUploadsProvider>
+      <AdminPanelInner {...props} />
+    </PendingUploadsProvider>
+  );
+}
+
+function AdminPanelInner({
   authStatus,
   onStoreUpdated,
   onLogout,
@@ -77,6 +88,8 @@ export function AdminPanel({
   const [ordersError, setOrdersError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [retryingBlobs, setRetryingBlobs] = useState(false);
+  const [failedBlobItems, setFailedBlobItems] = useState<Array<{ url: string; error: string }>>([]);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmState, setConfirmState] = useState<{
     open: boolean;
@@ -84,6 +97,7 @@ export function AdminPanel({
     message: string;
     onConfirm: () => void;
   }>({ open: false, title: '', message: '', onConfirm: () => {} });
+  const { flushPendingUploads, commitPendingUrls, rollbackUploadedUrls } = usePendingUploads();
 
   const showToast = useCallback((type: 'ok' | 'err', text: string) => {
     setFeedback({ type, text });
@@ -151,30 +165,155 @@ export function AdminPanel({
     };
   }, [onLogout]);
 
+  const mergeFailedBlobs = useCallback((items: Array<{ url: string; error: string }>) => {
+    if (!items || items.length === 0) return;
+    setFailedBlobItems((prev) => {
+      const map = new Map(prev.map((i) => [i.url, i]));
+      for (const item of items) map.set(item.url, item);
+      return [...map.values()];
+    });
+  }, []);
+
+  const handleRetryFailedBlobs = async () => {
+    if (failedBlobItems.length === 0) return;
+    setRetryingBlobs(true);
+    try {
+      const result = await deleteBlobAssets(failedBlobItems.map((i) => i.url));
+      setFailedBlobItems(result.failed);
+      if (result.failed.length === 0) {
+        showToast('ok', `${result.deleted.length} imagem(ns) antiga(s) removida(s) do Vercel Blob.`);
+      } else {
+        showToast('err', `Ainda não foi possível remover ${result.failed.length} imagem(ns). Tente novamente.`);
+      }
+    } finally {
+      setRetryingBlobs(false);
+    }
+  };
+
+  const handleStoreSnapshotUpdated = useCallback(
+    (nextStore: StoreData, successMsg?: string) => {
+      setAdminStore(nextStore);
+      onStoreUpdated(nextStore);
+      if (successMsg) showToast('ok', successMsg);
+    },
+    [onStoreUpdated, showToast],
+  );
+
   const handleSaveStore = async (nextStore: StoreData, successMsg?: string): Promise<boolean> => {
     setSaving(true);
+    let uploadedUrls: string[] = [];
+    let usedPreviewUrls: string[] = [];
     try {
+      // 1. Upload queued images strictly on Save (rolls back automatically if mid-batch upload fails)
+      const flushed = await flushPendingUploads(nextStore);
+      uploadedUrls = flushed.uploadedUrls;
+      usedPreviewUrls = flushed.usedPreviewUrls;
+
+      // 2. Save permanently to Upstash Redis (no TTL)
       const res = await apiFetch('/api/admin', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(nextStore),
+        body: JSON.stringify(flushed.resolved),
       });
       if (res.status === 401) {
+        await rollbackUploadedUrls(uploadedUrls);
         onLogout();
         return false;
       }
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; store?: StoreData; error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        store?: StoreData;
+        failedBlobUrls?: Array<{ url: string; error: string }>;
+        error?: string;
+      };
       if (!res.ok || !data.store) {
-        showToast('err', data.error || 'Não foi possível salvar as alterações no servidor.');
+        const failedRollback = await rollbackUploadedUrls(uploadedUrls);
+        const rollbackNote =
+          failedRollback.length > 0
+            ? ` Atenção: ${failedRollback.length} arquivo(s) recém-enviado(s) não puderam ser desfeitos.`
+            : '';
+        showToast('err', (data.error || 'Não foi possível salvar as alterações no servidor.') + rollbackNote);
         return false;
       }
+
+      commitPendingUrls(usedPreviewUrls);
+      if (data.failedBlobUrls && data.failedBlobUrls.length > 0) {
+        mergeFailedBlobs(data.failedBlobUrls);
+      }
+
       setAdminStore(data.store);
       onStoreUpdated(data.store);
       showToast('ok', successMsg || 'Alterações salvas com sucesso.');
       return true;
-    } catch {
-      showToast('err', 'Erro de comunicação com o servidor ao salvar.');
+    } catch (err) {
+      if (uploadedUrls.length > 0) {
+        await rollbackUploadedUrls(uploadedUrls);
+      }
+      showToast(
+        'err',
+        err instanceof Error
+          ? err.message
+          : 'Erro de comunicação com o servidor ao salvar.',
+      );
       return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteCategory = async (
+    categoryId: string,
+    mode: 'move' | 'delete',
+    targetCategoryId?: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    setSaving(true);
+    try {
+      const params = new URLSearchParams({
+        resource: 'category',
+        id: categoryId,
+        mode,
+      });
+      if (mode === 'move' && targetCategoryId) {
+        params.set('targetCategoryId', targetCategoryId);
+      }
+      const res = await apiFetch(`/api/admin?${params.toString()}`, {
+        method: 'DELETE',
+      });
+      if (res.status === 401) {
+        onLogout();
+        return { ok: false, error: 'Sessão expirada.' };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        store?: StoreData;
+        movedCount?: number;
+        deletedProductsCount?: number;
+        failedBlobUrls?: Array<{ url: string; error: string }>;
+        error?: string;
+      };
+      if (!res.ok || !data.store) {
+        const msg = data.error || 'Não foi possível excluir a categoria.';
+        showToast('err', msg);
+        return { ok: false, error: msg };
+      }
+      if (data.failedBlobUrls && data.failedBlobUrls.length > 0) {
+        mergeFailedBlobs(data.failedBlobUrls);
+      }
+      setAdminStore(data.store);
+      onStoreUpdated(data.store);
+
+      const summary =
+        mode === 'move' && (data.movedCount ?? 0) > 0
+          ? `Categoria excluída e ${data.movedCount} produto(s) movido(s) com sucesso.`
+          : mode === 'delete' && (data.deletedProductsCount ?? 0) > 0
+            ? `Categoria e ${data.deletedProductsCount} produto(s) excluídos permanentemente.`
+            : 'Categoria excluída com sucesso.';
+      showToast('ok', summary);
+      return { ok: true };
+    } catch {
+      const msg = 'Falha de rede ao excluir a categoria. Tente novamente.';
+      showToast('err', msg);
+      return { ok: false, error: msg };
     } finally {
       setSaving(false);
     }
@@ -201,6 +340,29 @@ export function AdminPanel({
       return true;
     } catch {
       showToast('err', 'Erro de comunicação ao atualizar o pedido.');
+      return false;
+    }
+  };
+
+  const handleDeleteOrder = async (orderId: string): Promise<boolean> => {
+    try {
+      const res = await apiFetch(`/api/orders?id=${encodeURIComponent(orderId)}`, {
+        method: 'DELETE',
+      });
+      if (res.status === 401) {
+        onLogout();
+        return false;
+      }
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        showToast('err', data.error || 'Não foi possível excluir o pedido.');
+        return false;
+      }
+      setOrders((prev) => prev.filter((o) => o.id !== orderId));
+      showToast('ok', 'Pedido excluído permanentemente.');
+      return true;
+    } catch {
+      showToast('err', 'Erro de comunicação ao excluir o pedido.');
       return false;
     }
   };
@@ -349,6 +511,40 @@ export function AdminPanel({
         </div>
       )}
 
+      {failedBlobItems.length > 0 && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4">
+          <div
+            role="alert"
+            className="rounded-xl border border-[#F59E0B]/60 bg-[#FFFBEB] px-4 py-3 text-sm text-[#92400E] space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[#D97706]" aria-hidden="true" />
+                <span>
+                  Os dados foram salvos no Redis, mas <strong>{failedBlobItems.length} arquivo(s) antigo(s)</strong> não puderam ser apagados no Vercel Blob. As referências foram mantidas para você tentar novamente.
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={retryingBlobs}
+                onClick={() => void handleRetryFailedBlobs()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D97706] hover:bg-[#B45309] disabled:opacity-60 text-white text-xs font-semibold shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${retryingBlobs ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>{retryingBlobs ? 'Removendo...' : 'Tentar apagar novamente'}</span>
+              </button>
+            </div>
+            <ul className="text-xs list-disc pl-6 space-y-0.5 break-all">
+              {failedBlobItems.map((item) => (
+                <li key={item.url}>
+                  {item.url} — {item.error}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Sidebar */}
         <aside
@@ -458,6 +654,28 @@ export function AdminPanel({
                   </ul>
                 )}
               </div>
+
+              <div className="bg-white rounded-xl border border-[#E8DFD1] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <HardDrive className="w-5 h-5 text-[#0284C7] shrink-0" aria-hidden="true" />
+                    <h3 className="font-display text-lg font-bold text-[#1F1C18]">
+                      Armazenamento e limpeza de arquivos
+                    </h3>
+                  </div>
+                  <p className="text-sm text-[#5A5248]">
+                    Verifique arquivos sem referência no Vercel Blob (ignorando uploads das últimas 24 horas) e apague somente após confirmar.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('configuracoes')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-sm font-semibold whitespace-nowrap shrink-0"
+                >
+                  <HardDrive className="w-4 h-4" aria-hidden="true" />
+                  <span>Limpar arquivos sem uso</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -468,6 +686,8 @@ export function AdminPanel({
               error={ordersError}
               onRefresh={loadOrders}
               onUpdateStatus={handleUpdateOrderStatus}
+              onDeleteOrder={handleDeleteOrder}
+              onAskConfirm={askConfirm}
             />
           )}
 
@@ -505,6 +725,8 @@ export function AdminPanel({
               token=""
               saving={saving}
               onSaveStore={handleSaveStore}
+              onStoreSnapshotUpdated={handleStoreSnapshotUpdated}
+              onReportFailedBlobs={mergeFailedBlobs}
               onAskConfirm={askConfirm}
             />
           )}
@@ -514,6 +736,7 @@ export function AdminPanel({
               store={adminStore}
               saving={saving}
               onSaveStore={handleSaveStore}
+              onDeleteCategory={handleDeleteCategory}
               onAskConfirm={askConfirm}
             />
           )}
@@ -524,6 +747,7 @@ export function AdminPanel({
               token=""
               saving={saving}
               onSaveStore={handleSaveStore}
+              onAskConfirm={askConfirm}
             />
           )}
 
@@ -576,6 +800,7 @@ export function AdminPanel({
               token=""
               saving={saving}
               onSaveStore={handleSaveStore}
+              onSessionExpired={onLogout}
             />
           )}
         </main>

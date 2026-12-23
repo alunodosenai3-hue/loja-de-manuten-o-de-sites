@@ -7,7 +7,9 @@ import { createServer as createViteServer } from 'vite';
 import {
   createInitialAdminUser,
   createOrderSqlite,
+  deleteCategorySqlite,
   deleteContactMessage,
+  deleteOrderSqlite,
   getStoreData,
   listContactMessages,
   listOrdersSqlite,
@@ -34,6 +36,7 @@ import {
   slugify,
 } from './server/validation.ts';
 import {
+  categoryDeleteSchema,
   createOrderSchema,
   formatCentsToPriceString,
   formatZodError,
@@ -519,6 +522,25 @@ async function startServer() {
     res.json({ ok: true, order: updated });
   });
 
+  app.delete('/api/orders', (req, res, next) => {
+    if (isRedisConfigured()) {
+      void vercelOrdersHandler(req, res);
+      return;
+    }
+    requireLocalAdmin(req, res, next);
+  }, (req, res) => {
+    const id = cleanText(req.query.id, 120);
+    if (!id) {
+      res.status(400).json({ error: 'Informe o identificador do pedido.' });
+      return;
+    }
+    if (!deleteOrderSqlite(id)) {
+      res.status(404).json({ error: 'Pedido não encontrado.' });
+      return;
+    }
+    res.json({ ok: true, id });
+  });
+
   // Vercel Blob handler (uses real /api/blob when BLOB_READ_WRITE_TOKEN is set; returns 503 for local fallback otherwise)
   app.all('/api/blob', (req, res) => {
     if (isBlobConfigured()) {
@@ -581,6 +603,34 @@ async function startServer() {
   });
 
   app.delete('/api/admin', delegateAdminIfRedis, (req, res) => {
+    if (req.query.resource === 'category') {
+      const parsed = categoryDeleteSchema.safeParse({
+        id: cleanText(req.query.id, 120),
+        mode: cleanText(req.query.mode, 20),
+        targetCategoryId: cleanText(req.query.targetCategoryId, 120) || undefined,
+      });
+      if (!parsed.success) {
+        res.status(400).json({ error: formatZodError(parsed.error) });
+        return;
+      }
+      const outcome = deleteCategorySqlite(
+        parsed.data.id,
+        parsed.data.mode,
+        parsed.data.targetCategoryId,
+      );
+      if (!outcome.ok) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+      res.json({
+        ok: true,
+        store: outcome.store,
+        movedCount: outcome.movedCount,
+        deletedProductsCount: outcome.deletedProductsCount,
+        failedBlobUrls: [],
+      });
+      return;
+    }
     if (req.query.resource === 'messages') {
       const id = cleanText(req.query.id, 80);
       if (!deleteContactMessage(id)) {

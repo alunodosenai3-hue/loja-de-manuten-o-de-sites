@@ -327,3 +327,54 @@ export function updateOrderStatusSqlite(id: string, status: OrderStatus): Order 
   const rows = listOrdersSqlite(100);
   return rows.find((o) => o.id === id) || null;
 }
+
+export function deleteOrderSqlite(id: string): boolean {
+  const result = db.prepare('DELETE FROM orders WHERE id = ?').run(id);
+  return result.changes > 0;
+}
+
+export function deleteCategorySqlite(
+  categoryId: string,
+  mode: 'move' | 'delete',
+  targetCategoryId?: string,
+):
+  | { ok: true; store: StoreData; movedCount: number; deletedProductsCount: number }
+  | { ok: false; status: number; error: string } {
+  const current = getStoreData();
+  const exists = current.categories.some((c) => c.id === categoryId);
+  if (!exists) {
+    return { ok: false, status: 404, error: 'Categoria não encontrada.' };
+  }
+  const linked = current.products.filter((p) => p.categoryId === categoryId);
+  const remainingCategories = current.categories.filter((c) => c.id !== categoryId);
+
+  if (linked.length > 0 && mode === 'move') {
+    if (!targetCategoryId || targetCategoryId === categoryId) {
+      return { ok: false, status: 400, error: 'Escolha uma categoria de destino válida.' };
+    }
+    if (!remainingCategories.some((c) => c.id === targetCategoryId)) {
+      return { ok: false, status: 404, error: 'Categoria de destino não encontrada.' };
+    }
+  }
+
+  const nextProducts =
+    mode === 'move'
+      ? current.products.map((p) =>
+          p.categoryId === categoryId ? { ...p, categoryId: targetCategoryId! } : p,
+        )
+      : current.products.filter((p) => p.categoryId !== categoryId);
+
+  const saved = saveStoreData({
+    ...current,
+    categories: remainingCategories,
+    products: nextProducts,
+  });
+
+  return {
+    ok: true,
+    store: saved,
+    movedCount: mode === 'move' ? linked.length : 0,
+    deletedProductsCount: mode === 'delete' ? linked.length : 0,
+  };
+}
+

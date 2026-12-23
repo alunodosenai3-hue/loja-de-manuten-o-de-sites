@@ -18,6 +18,7 @@ import type {
 import { SafeImage } from '../SafeImage';
 import { StoreFooter } from '../StoreFooter';
 import { ResponsiveImageUploadField } from './AdminHelpers';
+import { BlobCleanupPanel } from './BlobCleanupPanel';
 import { isSafeHref } from '../../utils/storeHelpers';
 
 interface CommonEditorProps {
@@ -1173,8 +1174,8 @@ export function FooterEditor({
           mobileRecommendedSize="132 × 132 px (quadrado) ou 260 × 80 px (horizontal compacto)."
           desktopAspectClass="aspect-[16/9]"
           mobileAspectClass="aspect-[16/9]"
-          onChangeDesktop={(url) => void commitFooter({ ...footer, logoUrl: url }, url ? 'Logotipo desktop do rodapé atualizado.' : 'Logotipo desktop removido (usando o do cabeçalho).')}
-          onChangeMobile={(url) => void commitFooter({ ...footer, logoMobileUrl: url }, url ? 'Logotipo celular do rodapé atualizado.' : 'Logotipo celular do rodapé removido.')}
+          onChangeDesktop={(url) => setFooter({ ...footer, logoUrl: url })}
+          onChangeMobile={(url) => setFooter({ ...footer, logoMobileUrl: url })}
         />
 
         <div>
@@ -1442,6 +1443,7 @@ interface SettingsEditorProps {
   token: string;
   saving: boolean;
   onSaveStore: (next: StoreData, successMsg?: string) => Promise<boolean>;
+  onSessionExpired?: () => void;
 }
 
 export function SettingsEditor({
@@ -1450,6 +1452,7 @@ export function SettingsEditor({
   token,
   saving,
   onSaveStore,
+  onSessionExpired,
 }: SettingsEditorProps) {
   const [settings, setSettings] = useState<GeneralSettings>(store.settings);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -1628,11 +1631,14 @@ export function SettingsEditor({
         )}
       </div>
 
+      {/* Limpeza de arquivos órfãos no Vercel Blob */}
+      <BlobCleanupPanel onSessionExpired={onSessionExpired} />
+
       {/* Backup e Arquitetura de Persistência */}
       <div className="bg-white rounded-xl border border-[#E8DFD1] p-6 space-y-3">
         <h3 className="font-display text-lg font-bold">Persistência e Backup</h3>
         <p className="text-sm text-[#4A433A] leading-relaxed">
-          Todas as edições e imagens enviadas são gravadas no servidor (banco SQLite em <code className="bg-[#F7F3EC] px-1 rounded">data/store.sqlite</code> e arquivos em <code className="bg-[#F7F3EC] px-1 rounded">data/uploads</code>). Para publicação em servidores com sistema de arquivos efêmero, monte um volume persistente em <code className="bg-[#F7F3EC] px-1 rounded">/app/applet/data</code> ou conecte armazenamento externo (ex.: Cloud SQL / PostgreSQL e Cloud Storage / S3).
+          Todos os textos, produtos, categorias, banners, configurações e pedidos são gravados de forma permanente no <strong>Upstash Redis</strong> (sem expiração/TTL). As imagens enviadas são armazenadas no <strong>Vercel Blob</strong>, salvando apenas a URL no banco. As imagens só são enviadas ao clicar em <strong>Salvar</strong> e arquivos antigos são removidos após a gravação ser confirmada.
         </p>
         <button
           type="button"
